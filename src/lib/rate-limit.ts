@@ -27,6 +27,12 @@ export const RATE_LIMIT_POLICIES = {
   // Plaid refresh: 6/hour per user — refresh makes paid upstream calls
   // and the handler itself only re-fetches data older than 2 hours.
   accountsRefresh: { limit: 6, windowMs: 60 * 60_000 },
+  // MCP pre-auth IP rate limit: 120/minute per IP.
+  mcpIp: { limit: 120, windowMs: 60_000 },
+  // MCP authenticated token rate limit: 60/minute per token.
+  mcpToken: { limit: 60, windowMs: 60_000 },
+  // Agent token issuance: 10/hour per user.
+  agentTokenCreate: { limit: 10, windowMs: 60 * 60_000 },
 } as const satisfies Record<string, Policy>;
 
 export type PolicyName = keyof typeof RATE_LIMIT_POLICIES;

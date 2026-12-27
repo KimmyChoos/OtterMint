@@ -12,6 +12,7 @@ const PUBLIC_PATHS = [
   "/api/auth/logout",
   "/api/auth/mfa/verify",
   "/api/plaid/webhook",
+  "/api/mcp",
 ];
 
 const PUBLIC_PREFIXES = ["/invite/", "/shared/", "/api/shared/", "/api/invite/"];

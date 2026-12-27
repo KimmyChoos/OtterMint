@@ -2,12 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { logServerError } from "@/lib/logging";
 import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
 import { withUser } from "@/lib/db/with-user";
-import { selectClassifiedTransactionRows } from "@/lib/db/classified-transactions";
-import {
-  selectCashflowItems,
-  type CashflowItemsOptions,
-  type CashflowLineItem,
-} from "@/lib/cashflow";
+import type { CashflowItemsOptions, CashflowLineItem } from "@/lib/cashflow";
+import { listUserCashflowItems } from "@/lib/services/cashflow";
 
 export type CashflowItemsResponse = {
   items: CashflowLineItem[];
@@ -69,13 +65,6 @@ function parse(params: URLSearchParams): Parsed {
   };
 }
 
-/**
- * GET /api/analytics/cashflow/items?from=YYYY-MM&to=YYYY-MM&flow=spending
- *   [&category=KEY ... | &exclude=KEY ...][&sort=date|amount][&limit=N]
- * The transactions behind one cash-flow figure, for the Analytics details
- * panel. Reads through the shared classified-rows helper so category
- * corrections apply, exactly as the monthly cash-flow route does.
- */
 export async function GET(request: NextRequest) {
   try {
     const userId = await getUserId();
@@ -84,10 +73,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: parsed.error }, { status: 400 });
     }
 
-    const rows = await withUser(userId, (tx) =>
-      selectClassifiedTransactionRows(tx, userId, `${parsed.options.from}-01`)
+    const result: CashflowItemsResponse = await withUser(userId, (tx) =>
+      listUserCashflowItems(tx, userId, parsed.options)
     );
-    const result: CashflowItemsResponse = selectCashflowItems(rows, parsed.options);
     return NextResponse.json(result);
   } catch (error) {
     if (isAuthError(error)) {

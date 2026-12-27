@@ -10,7 +10,7 @@
 ### Data at Rest
 - Plaid access tokens: AES-256-GCM authenticated encryption with per-token random IVs
 - User passwords: bcrypt with cost factor 12
-- Database hosted on Supabase with disk-level encryption enabled
+- Database hosted on NAS-hosted Postgres 17 per [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (older docs previously referenced Supabase; verify the live deployment environment directly).
 
 ## Authentication & Access Control
 
@@ -23,17 +23,13 @@
 - TOTP-based multi-factor authentication (MFA) available
 
 ### Access Control
-- All data is scoped to authenticated users via `userId` foreign keys
-- Row-level security (RLS) is **enabled** on all public-schema application
-  tables, but enforcement is **not yet active**: there are no RLS policies and
-  the application currently connects as the database owner, which bypasses RLS.
-  Tenant isolation today is the live application-layer `userId` filtering above.
-  Making RLS a real, enforced second layer is tracked in
-  [docs/exec_plans/tenant-isolation-rls.md](docs/exec_plans/tenant-isolation-rls.md)
-- Supabase `anon` and `authenticated` roles are revoked from application tables and sequences
+- All data is scoped to authenticated users via explicit `userId` filters in application queries (required even under RLS because household group-read policies permit cross-member reads on `accounts`, `manual_accounts`, `plaid_items`, and `users`)
+- Journaled migrations (`drizzle/0008_rls_full_rollout.sql` through `0017_thankful_roughhouse.sql`) define `app_user` (`NOSUPERUSER`, `NOBYPASSRLS`), forced RLS policies, and narrow `SECURITY DEFINER` pre-auth functions, verified against disposable Postgres 17 via `src/__tests__/rls-isolation.test.ts`. Live production runtime role configuration (`app_user` / `NOBYPASSRLS`) and applied policies must still be verified directly on the host before enabling `/api/mcp` (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) §5.6).
+- `PUBLIC` (and Supabase `anon` / `authenticated` roles where present) are revoked from application tables, sequences, and `resolve_agent_token(text)`
 - Role-based access for groups (owner/member)
 - Plaid OAuth tokens for financial institution access
-- Share links provide scoped, read-only access with optional expiration
+- Share links provide separate, read-only human access with optional expiration
+- Scoped agent access (`/api/mcp`, disabled by default behind `MCP_ENABLED` and `MCP_WRITES_ENABLED`) uses bearer-only `omt_` Personal Access Tokens (32 random bytes, shown once, only SHA-256 digest stored, fixed 7/30/90-day expiry, password + MFA re-auth on issuance, immediate revocation, metadata-only activity log, no cookie fallback)
 
 ## Vulnerability Management
 

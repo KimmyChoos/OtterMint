@@ -172,6 +172,39 @@ Local caveat: the dev machine has **no local database** (`.env` points at
 behind its spinner there. Don't mistake a local run for an applied migration —
 always verify the journal.
 
+### 5.6 Staged rollout for MCP agent access (`/api/mcp`)
+
+Migration `0017_thankful_roughhouse.sql` adds `agent_tokens`,
+`agent_token_events`, `agent_mutation_receipts`, and `resolve_agent_token(text)`
+with forced owner-only RLS policies for `app_user`. These migration behaviors
+are verified against a disposable Postgres 17 database in `src/__tests__/rls-isolation.test.ts`.
+Live production database role configuration has **not** been verified as part
+of this change, so before setting `MCP_ENABLED=true` in production:
+
+1. Apply migration `0017` atomically (§5.5) **before** deploying the new app.
+2. Verify the runtime DB role used by `DATABASE_URL` is `app_user` (or another
+   non-superuser role with `NOBYPASSRLS`) and that forced RLS and policies are
+   present:
+
+   ```sql
+   SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user;
+   SELECT relname, relrowsecurity, relforcerowsecurity
+   FROM pg_class
+   WHERE relname IN ('agent_tokens', 'agent_token_events', 'agent_mutation_receipts');
+   SELECT tablename, policyname, roles, cmd
+   FROM pg_policies
+   WHERE tablename IN ('agent_tokens', 'agent_token_events', 'agent_mutation_receipts');
+   ```
+
+3. Set `MCP_ALLOWED_HOSTS` to the private HTTPS hostname (e.g.
+   `ottermint.otterholt.net`) and enable **read-only first**: `MCP_ENABLED=true`
+   with `MCP_WRITES_ENABLED` unset. Verify `/api/mcp` rejects cookie-only
+   requests, cross-origin requests, and revoked tokens.
+4. Only after read access and live RLS checks are verified, set
+   `MCP_WRITES_ENABLED=true` if agent writes are desired. Roll back immediately
+   by unsetting `MCP_WRITES_ENABLED` / `MCP_ENABLED` or revoking tokens in
+   **Settings → Agent Access**.
+
 ---
 
 ## 6. Verify
