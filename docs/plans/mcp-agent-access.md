@@ -21,6 +21,7 @@ Existing human share links remain completely separate and read-only. Browser rou
 - [x] (2026-12-27 07:51Z) Phase 3: Implemented session-only `/api/agent-tokens` and `/api/agent-tokens/[id]`, linked **Agent Access** from `src/components/auth/AvatarMenu.tsx`, and built `src/app/settings/agent-access/page.tsx` with responsive design and wrapped code snippets.
 - [x] (2026-12-27 07:53Z) Phase 4 (code, tests, RLS, audit, docs): Added unit, route, security, MCP SDK client, service-guardrail, and UI tests; updated `cross-spawn` from `7.0.6` to `7.1.2` within `@modelcontextprotocol/sdk`'s `^7.0.5` range (zero advisories from `@modelcontextprotocol/sdk` or `zod`); enforced required `expectedSavedAt` on `save_fire_plan`; extended and ran `src/__tests__/rls-isolation.test.ts` against disposable `postgres:17` (59/59 passed); updated `.env.example`, `docs/DEPLOYMENT.md`, `SECURITY.md`, and `docs/information-security-policy.md`.
 - [x] (2026-12-27 07:55Z) Phase 4 (final UI recapture & verification): Rebuilt standalone app (`PLAID_ENV=sandbox npm run build`), recaptured mock-data screenshots at `390×844` and `1440×900` (including offscreen `Household: Read` before/after views and wrapped setup snippets), verified zero horizontal overflow, zero clipping, zero blocked requests, and zero page errors, and wrote `../artifacts/ui/comparison.html`.
+- [x] (2026-12-27 08:14Z) Production-readiness hardening: Rebased cleanly onto `origin/main` (`03194b6`, merged PR #16); hardened calendar-date validation, future `end` / reversed range / half-range checks, default-port `:443`/`:80` Host normalization, `OPTIONS` `405 Allow: POST`, RFC 3339 `expectedSavedAt` comparison, explicit `userId` filters in `refresh.ts`, defense-in-depth excluded-merchant filtering in `classified-transactions.ts`, and `pg_advisory_xact_lock` on `mutationId` receipts; verified `tsc`, `lint`, `npm test` (72 passed | 2 skipped, 751 passed | 61 skipped), `PLAID_ENV=production npm run build`, `rls-isolation` (60/60), and real `Dockerfile` standalone container E2E against disposable `postgres:17` as `app_user` (`NOBYPASSRLS`).
 
 ## Surprises & Discoveries
 
@@ -54,6 +55,9 @@ Existing human share links remain completely separate and read-only. Browser rou
   Date/Author: 2026-12-27 / OtterMint mcp-agent-access plan.
 - Decision: Update only `cross-spawn` to `7.1.2` rather than forcing out-of-range upgrades on pre-existing dependencies (`next`, `sharp`, `axios`).
   Rationale: Keeps the lockfile diff scoped to removing the advisory introduced onto the production graph by `@modelcontextprotocol/sdk` without destabilizing the Next.js version in a feature branch.
+  Date/Author: 2026-12-27 / OtterMint mcp-agent-access plan.
+- Decision: Serialize concurrent `mutationId` retries with Postgres transaction-scoped `pg_advisory_xact_lock(hashtext(...))`, normalize default `:443`/`:80` ports in Host/Origin validation, reject invalid calendar dates and future portfolio `end` dates, compare `expectedSavedAt` by epoch ms, and filter excluded merchants in `loadClassifiedTransactions`.
+  Rationale: Closes production edge cases (concurrent retry races, reverse-proxy Host headers with explicit default port, invalid Postgres `date` cast 500s, equivalent ISO offset strings, historical excluded merchants) verified in both unit tests and a real `Dockerfile` + `postgres:17` E2E run.
   Date/Author: 2026-12-27 / OtterMint mcp-agent-access plan.
 
 ## Outcomes & Retrospective
@@ -106,8 +110,10 @@ Disposable Postgres 17 RLS run (verified and container removed):
 
 - `npx tsc --noEmit`: passed (0 errors).
 - `npm run lint`: passed (0 errors, 1 pre-existing warning in `src/lib/sync-holdings.ts`).
-- `npm test`: passed — 71 passed | 2 skipped (73 files), 744 passed | 60 skipped (804 tests).
-- `src/__tests__/rls-isolation.test.ts` against disposable `postgres:17` with migrations `0000`–`0017` and `anon`/`authenticated` roles present: 59 passed (59). Confirmed `app_user` has `rolsuper = f` and `rolbypassrls = f`, `PUBLIC`/`anon`/`authenticated` privileges revoked, `resolve_agent_token` enforces expiry/revocation and stamps `last_used_at`, membership loss immediately revokes access, and user deletion cascades `agent_tokens`.
+- `npm test`: passed — 72 passed | 2 skipped (74 files), 751 passed | 61 skipped (812 tests).
+- `PLAID_ENV=production npm run build`: passed (standalone build).
+- `src/__tests__/rls-isolation.test.ts` against disposable `postgres:17` with migrations `0000`–`0017` and `anon`/`authenticated` roles present: 60 passed (60), including advisory-locked `agent_mutation_receipts` replay and conflict handling as `app_user`. Confirmed `app_user` has `rolsuper = f` and `rolbypassrls = f`, `PUBLIC`/`anon`/`authenticated` privileges revoked, `resolve_agent_token` enforces expiry/revocation and stamps `last_used_at`, membership loss immediately revokes access, and user deletion cascades `agent_tokens`.
+- Real `Dockerfile` standalone container E2E against disposable `postgres:17` as `app_user` (`NOBYPASSRLS`): passed `GET /api/health` (`200`), `MCP_ENABLED=false` (`503`), bad `Host` (`403`), bad `Origin` (`403`), cookie-only (`401`), `OPTIONS` `:443` (`405`), `tools/list` filtered to `['get_net_worth', 'list_manual_accounts']` with `MCP_WRITES_ENABLED=false`, `resources/read ottermint://access`, `tools/call get_net_worth` (`42000.00`), denied `create_manual_account` (`403` / `-32003`), `last_used_at` stamped, `agent_token_events` rows recorded, and immediate `401` after `revoked_at` update.
 - `npm audit --omit=dev --json` after `npm update cross-spawn` (`7.1.2`): 0 vulnerabilities from `cross-spawn`, `@modelcontextprotocol/sdk`, or `zod` (11 pre-existing vulnerabilities remain in base dependencies: `axios`, `baseline-browser-mapping`, `es-toolkit`, `follow-redirects`, `form-data`, `nanoid`, `next`, `postcss`, `semver`, `sharp`, `source-map-js`).
 
 ## Idempotence and Recovery
@@ -123,7 +129,19 @@ Disposable Postgres 17 RLS run (verified and container removed):
     (1 row)
 
     Test Files  1 passed (1)
-         Tests  59 passed (59)
+         Tests  60 passed (60)
+
+    E2E Docker standalone (as app_user, NOBYPASSRLS):
+    - GET /api/health (MCP_ENABLED=false) -> 200 {"status":"ok","db":"ok"}
+    - POST /api/mcp (MCP_ENABLED=false) -> 503
+    - bad host -> 403, bad origin -> 403, cookie-only -> 401, OPTIONS :443 -> 405
+    - tools/list -> [ 'get_net_worth', 'list_manual_accounts' ]
+    - resources/read ottermint://access -> OK (writesEnabled: false)
+    - tools/call get_net_worth -> 42000.00
+    - tools/call create_manual_account -> 403 (-32003)
+    - agent_tokens.last_used_at stamped: t
+    - agent_token_events: resource:ottermint://access:allowed,get_net_worth:allowed,create_manual_account:denied
+    - after revoke -> 401
 
 Mock-data UI screenshots and comparison page are stored outside the repository under `/Users/justin/code/personal/OtterFactory/.workdirectories/mcp-agent-access/artifacts/ui/`.
 
@@ -137,4 +155,4 @@ Mock-data UI screenshots and comparison page are stored outside the repository u
 - HTTP routes added: `src/app/api/mcp/route.ts` (`POST`, `GET`, `DELETE`), `src/app/api/agent-tokens/route.ts` (`GET`, `POST`), `src/app/api/agent-tokens/[id]/route.ts` (`DELETE`).
 - UI page added: `src/app/settings/agent-access/page.tsx`, linked from `src/components/auth/AvatarMenu.tsx`.
 
-Revision note: Finalized after rebuilding, inspecting all updated `390×844` and `1440×900` mock-data UI captures, and creating the local comparison HTML prior to the local commit.
+Revision note: Updated after rebasing onto `origin/main` (`03194b6`, PR #16), applying production edge-case hardening fixes, running 60/60 RLS isolation tests, and completing the real `Dockerfile` standalone E2E smoke test against disposable Postgres 17 as `app_user`.

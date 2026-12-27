@@ -724,4 +724,39 @@ describe.skipIf(!APP_URL)("RLS full isolation", () => {
       select id from agent_tokens where user_id = ${tempId}`;
     expect(remainingTokens).toHaveLength(0);
   });
+
+  it("agent_mutation_receipts: supports advisory-locked idempotent replay and conflict detection as app_user", async () => {
+    const [tok] = await adminSql<{ id: string }[]>`
+      select id from agent_tokens where user_id = ${userA} limit 1`;
+    const idemKey = `idem-lock-${SUFFIX}`;
+    const lockKey = `${userA}:create_manual_account:${idemKey}`;
+
+    const runAttempt = (requestHash: string) =>
+      asUser(userA, async (tx) => {
+        await tx`select pg_advisory_xact_lock(hashtext(${lockKey}))`;
+        const existing = await tx<{ request_hash: string; response_payload: Record<string, unknown> }[]>`
+          select request_hash, response_payload from agent_mutation_receipts
+          where user_id = ${userA} and tool_name = 'create_manual_account' and idempotency_key = ${idemKey}
+          limit 1`;
+        if (existing.length > 0) {
+          return existing[0].request_hash === requestHash
+            ? { status: "replayed" as const }
+            : { status: "conflict" as const };
+        }
+        await tx`insert into agent_mutation_receipts
+            (user_id, token_id, tool_name, idempotency_key, request_hash, response_payload)
+          values (${userA}, ${tok.id}, 'create_manual_account', ${idemKey}, ${requestHash}, ${tx.json({ id: 1 })})`;
+        return { status: "executed" as const };
+      });
+
+    const [r1, r2] = await Promise.all([runAttempt("hash-1"), runAttempt("hash-1")]);
+    expect([r1.status, r2.status].sort()).toEqual(["executed", "replayed"]);
+    expect((await runAttempt("hash-2")).status).toBe("conflict");
+
+    // Fellow member B cannot see A's receipt
+    const seenByB = await asUser(userB, (tx) =>
+      tx`select id from agent_mutation_receipts where idempotency_key = ${idemKey}`
+    );
+    expect(seenByB).toHaveLength(0);
+  });
 });

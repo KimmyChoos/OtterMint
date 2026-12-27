@@ -360,3 +360,16 @@ export async function DELETE(request: Request): Promise<Response> {
     { Allow: "POST" }
   );
 }
+
+export async function OPTIONS(request: Request): Promise<Response> {
+  const requestId = crypto.randomUUID();
+  const preamble = await runPreamble(request, requestId);
+  if (!preamble.ok) return preamble.response;
+
+  return jsonError(
+    405,
+    "Method Not Allowed: /api/mcp operates in stateless JSON POST mode",
+    requestId,
+    { Allow: "POST" }
+  );
+}

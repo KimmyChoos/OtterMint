@@ -25,7 +25,7 @@ vi.mock("@/lib/logging", () => ({
 }));
 
 import { middleware } from "@/middleware";
-import { DELETE, GET, POST } from "@/app/api/mcp/route";
+import { DELETE, GET, OPTIONS, POST } from "@/app/api/mcp/route";
 import { generateAgentToken, hashAgentToken } from "@/lib/mcp/tokens";
 import { resetEnvForTests, restoreEnv } from "./helpers/env-helper";
 
@@ -315,5 +315,39 @@ describe("/api/mcp route security controls", () => {
       })
     );
     expect(res.status).toBe(403);
+  });
+
+  it("normalizes default :443 host behind HTTPS proxy and answers OPTIONS with 405 Allow: POST", async () => {
+    resetEnvForTests({
+      NODE_ENV: "production",
+      MCP_ENABLED: "true",
+      MCP_ALLOWED_HOSTS: "ottermint.otterholt.net",
+    });
+
+    const optRes = await OPTIONS(
+      new Request("https://ottermint.otterholt.net/api/mcp", {
+        method: "OPTIONS",
+        headers: {
+          host: "ottermint.otterholt.net:443",
+          "x-forwarded-proto": "https",
+          origin: "https://ottermint.otterholt.net",
+        },
+      })
+    );
+    expect(optRes.status).toBe(405);
+    expect(optRes.headers.get("allow")).toBe("POST");
+    expect(optRes.headers.get("cache-control")).toContain("no-store");
+
+    // Non-default port must remain rejected
+    const wrongPortRes = await OPTIONS(
+      new Request("https://ottermint.otterholt.net:8443/api/mcp", {
+        method: "OPTIONS",
+        headers: {
+          host: "ottermint.otterholt.net:8443",
+          "x-forwarded-proto": "https",
+        },
+      })
+    );
+    expect(wrongPortRes.status).toBe(403);
   });
 });

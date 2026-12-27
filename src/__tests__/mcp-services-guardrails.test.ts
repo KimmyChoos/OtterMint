@@ -218,10 +218,26 @@ describe("MCP service guardrails", () => {
     expect(mockInsertedValues).toHaveLength(0);
 
     selectQueue.push([{ plan: storedPlan, updatedAt: new Date(currentIso) }]);
+    const invalidTimestamp = await saveAgentFirePlan(
+      tx,
+      "user-1",
+      { expectedSavedAt: "not-a-timestamp", assumptions: { yourAge: 40 } },
+      { canReadLinkedAccounts: false, canReadManualAccounts: false }
+    );
+    expect(invalidTimestamp).toEqual({
+      ok: false,
+      error: "expectedSavedAt must be an ISO timestamp or null",
+    });
+
+    selectQueue.push([{ plan: storedPlan, updatedAt: new Date(currentIso) }]);
     const saved = await saveAgentFirePlan(
       tx,
       "user-1",
-      { expectedSavedAt: currentIso, assumptions: { yourAge: 40 } },
+      {
+        // Equivalent UTC offset representation (+00:00 vs Z) should match.
+        expectedSavedAt: "2026-12-20T00:00:00+00:00",
+        assumptions: { yourAge: 40 },
+      },
       { canReadLinkedAccounts: false, canReadManualAccounts: false }
     );
     expect(saved.ok).toBe(true);

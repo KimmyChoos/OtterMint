@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { agentMutationReceipts } from "@/lib/db/schema";
 import type { WithUserTx } from "@/lib/db/with-user";
 
@@ -60,6 +60,10 @@ export async function withMutationIdempotency(
   }
 
   const requestHash = hashMutationRequest(input.canonicalArgs);
+  if (typeof (tx as { execute?: unknown }).execute === "function") {
+    const lockKey = `${input.userId}:${input.toolName}:${input.mutationId}`;
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`);
+  }
   const [existing] = await tx
     .select({
       requestHash: agentMutationReceipts.requestHash,

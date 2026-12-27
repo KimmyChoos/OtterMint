@@ -117,7 +117,19 @@ const DESTRUCTIVE_WRITE_ANNOTATIONS: McpToolAnnotations = {
   openWorldHint: false,
 };
 
-const DATE_SCHEMA = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD");
+function isValidCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const parsed = new Date(Date.UTC(y, m - 1, d));
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
+}
+
+const DATE_SCHEMA = z
+  .string()
+  .refine(isValidCalendarDate, "Must be a valid YYYY-MM-DD calendar date");
 const MONTH_SCHEMA = z
   .string()
   .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Must be YYYY-MM");
@@ -926,6 +938,16 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
       topCategories: z.number().int().min(1).max(25).optional().default(8),
     },
     handler: async (args, ctx) => {
+      if ((args.from && !args.to) || (!args.from && args.to)) {
+        return {
+          ok: false,
+          payload: { error: "Provide both from and to for a custom range" },
+        };
+      }
+      if (args.from && args.to && args.from > args.to) {
+        return { ok: false, payload: { error: "from must not be after to" } };
+      }
+
       let period: Period;
       if (args.month) period = { kind: "month", month: args.month };
       else if (args.year) period = { kind: "year", year: args.year };
@@ -974,6 +996,13 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
       end: DATE_SCHEMA.optional(),
     },
     handler: async (args, ctx) => {
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      if (args.end && args.end > todayUtc) {
+        return {
+          ok: false,
+          payload: { error: "end must not be in the future" },
+        };
+      }
       const payload = await withUser(ctx.auth.userId, (tx) =>
         getAgentPortfolio(tx, ctx.auth.userId, args)
       );
@@ -1047,6 +1076,9 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
       limit: z.number().int().min(1).max(200).optional().default(100),
     },
     handler: async (args, ctx) => {
+      if (args.from && args.to && args.from > args.to) {
+        return { ok: false, payload: { error: "from must not be after to" } };
+      }
       const payload = await withUser(ctx.auth.userId, (tx) =>
         getAgentInvestmentActivity(tx, ctx.auth.userId, args)
       );

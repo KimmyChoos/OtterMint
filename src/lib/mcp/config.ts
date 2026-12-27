@@ -70,11 +70,36 @@ function stripPort(host: string): string {
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export function isAllowedMcpHost(hostHeader: string | null): boolean {
+function normalizeHostForComparison(
+  hostHeader: string,
+  proto?: string | null
+): string {
+  const lower = hostHeader.trim().toLowerCase();
+  const normalizedProto = proto?.split(",")[0].trim().toLowerCase() ?? "";
+  if (
+    (normalizedProto === "https" || normalizedProto === "https:") &&
+    lower.endsWith(":443")
+  ) {
+    return lower.slice(0, -4);
+  }
+  if (
+    (normalizedProto === "http" || normalizedProto === "http:") &&
+    lower.endsWith(":80")
+  ) {
+    return lower.slice(0, -3);
+  }
+  return lower;
+}
+
+export function isAllowedMcpHost(
+  hostHeader: string | null,
+  proto?: string | null
+): boolean {
   if (!hostHeader || hostHeader.trim().length === 0) return false;
-  const host = hostHeader.trim().toLowerCase();
+  const rawHost = hostHeader.trim().toLowerCase();
   // Reject whitespace or slashes inside Host header
-  if (/[\s/@]/.test(host)) return false;
+  if (/[\s/@]/.test(rawHost)) return false;
+  const host = normalizeHostForComparison(rawHost, proto);
 
   const allowed = getAllowedMcpHosts();
   if (allowed.length === 0) return false;
@@ -84,7 +109,8 @@ export function isAllowedMcpHost(hostHeader: string | null): boolean {
   );
 
   for (const entry of allowed) {
-    if (host === entry) return true;
+    const normalizedEntry = normalizeHostForComparison(entry, proto);
+    if (rawHost === entry || host === normalizedEntry) return true;
     // In dev/test without explicit MCP_ALLOWED_HOSTS, allow loopback on any port.
     if (
       !hasExplicitConfig &&
@@ -103,10 +129,11 @@ export function validateMcpHostAndOrigin(request: Request):
   | { ok: true }
   | { ok: false; error: string } {
   const hostHeader = request.headers.get("host");
-  if (!isAllowedMcpHost(hostHeader)) {
+  const protoHeader = request.headers.get("x-forwarded-proto");
+  if (!isAllowedMcpHost(hostHeader, protoHeader)) {
     return { ok: false, error: "Host is not allowed for MCP access" };
   }
-  const host = hostHeader!.trim().toLowerCase();
+  const host = normalizeHostForComparison(hostHeader!, protoHeader);
 
   const origin = request.headers.get("origin");
   if (origin !== null) {
@@ -116,14 +143,20 @@ export function validateMcpHostAndOrigin(request: Request):
     } catch {
       return { ok: false, error: "Invalid Origin header" };
     }
+    const originHost = normalizeHostForComparison(
+      originUrl.host,
+      originUrl.protocol
+    );
     if (
       (originUrl.protocol !== "https:" && originUrl.protocol !== "http:") ||
-      originUrl.host.toLowerCase() !== host
+      originHost !== host
     ) {
       return { ok: false, error: "Cross-origin MCP request blocked" };
     }
-    const proto = request.headers.get("x-forwarded-proto");
-    if (proto && originUrl.protocol !== `${proto.split(",")[0].trim().toLowerCase()}:`) {
+    if (
+      protoHeader &&
+      originUrl.protocol !== `${protoHeader.split(",")[0].trim().toLowerCase()}:`
+    ) {
       return { ok: false, error: "Cross-origin MCP request blocked" };
     }
   }
@@ -136,7 +169,11 @@ export function validateMcpHostAndOrigin(request: Request):
     } catch {
       return { ok: false, error: "Invalid Referer header" };
     }
-    if (refererUrl.host.toLowerCase() !== host) {
+    const refererHost = normalizeHostForComparison(
+      refererUrl.host,
+      refererUrl.protocol
+    );
+    if (refererHost !== host) {
       return { ok: false, error: "Cross-origin MCP request blocked" };
     }
   }

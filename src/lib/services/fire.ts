@@ -318,13 +318,33 @@ export async function saveAgentFirePlan(
 
   // Optimistic concurrency / stale-update protection when caller provides expectedSavedAt
   if (input.expectedSavedAt !== undefined) {
-    if (input.expectedSavedAt !== currentSavedAt) {
-      return {
-        ok: false,
-        conflict: true,
-        currentSavedAt,
-        error: "FIRE plan has changed since it was last read; fetch get_fire_plan and retry.",
-      };
+    if (input.expectedSavedAt === null) {
+      if (currentSavedAt !== null) {
+        return {
+          ok: false,
+          conflict: true,
+          currentSavedAt,
+          error: "FIRE plan has changed since it was last read; fetch get_fire_plan and retry.",
+        };
+      }
+    } else {
+      const parsedExpected = Date.parse(input.expectedSavedAt);
+      if (Number.isNaN(parsedExpected)) {
+        return {
+          ok: false,
+          error: "expectedSavedAt must be an ISO timestamp or null",
+        };
+      }
+      const parsedCurrent =
+        currentSavedAt !== null ? Date.parse(currentSavedAt) : Number.NaN;
+      if (currentSavedAt === null || parsedExpected !== parsedCurrent) {
+        return {
+          ok: false,
+          conflict: true,
+          currentSavedAt,
+          error: "FIRE plan has changed since it was last read; fetch get_fire_plan and retry.",
+        };
+      }
     }
   }
 

@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { PlaidError } from "plaid";
 import { accounts, plaidItems } from "@/lib/db/schema";
 import { withUser } from "@/lib/db/with-user";
@@ -49,7 +49,9 @@ export async function refreshUserAccounts(
         const itemAccounts = await tx
           .select()
           .from(accounts)
-          .where(eq(accounts.plaidItemId, item.id));
+          .where(
+            and(eq(accounts.plaidItemId, item.id), eq(accounts.userId, userId))
+          );
 
         const isStale = itemAccounts.some((acct) => {
           if (!acct.lastRefreshedAt) return true;
@@ -77,7 +79,12 @@ export async function refreshUserAccounts(
               lastRefreshedAt: new Date(),
               updatedAt: new Date(),
             })
-            .where(eq(accounts.accountId, plaidAcct.account_id));
+            .where(
+              and(
+                eq(accounts.accountId, plaidAcct.account_id),
+                eq(accounts.userId, userId)
+              )
+            );
         }
 
         const syncResult = await syncTransactions(
@@ -95,7 +102,7 @@ export async function refreshUserAccounts(
             errorMessage: null,
             updatedAt: new Date(),
           })
-          .where(eq(plaidItems.id, item.id));
+          .where(and(eq(plaidItems.id, item.id), eq(plaidItems.userId, userId)));
 
         const investmentAccountIds = itemAccounts
           .filter((a) => a.type === "investment")
@@ -133,7 +140,7 @@ export async function refreshUserAccounts(
               errorMessage,
               updatedAt: new Date(),
             })
-            .where(eq(plaidItems.id, item.id));
+            .where(and(eq(plaidItems.id, item.id), eq(plaidItems.userId, userId)));
 
           errors.push({
             institutionName: item.institutionName,

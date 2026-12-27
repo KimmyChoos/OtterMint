@@ -729,4 +729,50 @@ describe("MCP server via @modelcontextprotocol/sdk Client", () => {
       await transport.close();
     }
   });
+
+  it("rejects impossible calendar dates, future portfolio end dates, reversed ranges, and half-specified trend ranges", async () => {
+    const token = configureToken([
+      "transactions:read",
+      "investments:read",
+      "cashflow:read",
+    ]);
+    const { client, transport } = await createSdkClient(token);
+    try {
+      const badDate = await client.callTool({
+        name: "search_transactions",
+        arguments: { from: "2026-02-31" },
+      });
+      expect(badDate.isError).toBe(true);
+
+      const futureEnd = await client.callTool({
+        name: "get_portfolio",
+        arguments: { end: "2099-01-01" },
+      });
+      expect(futureEnd.isError).toBe(true);
+      expect((futureEnd.content as Array<{ text: string }>)[0].text).toContain(
+        "future"
+      );
+
+      const badRange = await client.callTool({
+        name: "get_investment_activity",
+        arguments: { from: "2026-12-20", to: "2026-12-01" },
+      });
+      expect(badRange.isError).toBe(true);
+      expect((badRange.content as Array<{ text: string }>)[0].text).toContain(
+        "from must not be after to"
+      );
+
+      const partialTrend = await client.callTool({
+        name: "get_trends",
+        arguments: { from: "2026-06" },
+      });
+      expect(partialTrend.isError).toBe(true);
+      expect((partialTrend.content as Array<{ text: string }>)[0].text).toContain(
+        "both from and to"
+      );
+    } finally {
+      await client.close();
+      await transport.close();
+    }
+  });
 });
