@@ -98,4 +98,12 @@ describe("share-links POST expiry validation (M4)", () => {
     expect(json.shareLink.expiresAt).not.toBeNull();
     expect(lastInsertValues?.expiresAt).toBeInstanceOf(Date);
   });
+
+  it("returns 201 with a non-null expiresAt when expiresInDays is 365", async () => {
+    const res = await shareLinksPost(makePost({ expiresInDays: 365 }));
+    expect(res.status).toBe(201);
+    const json = await res.json();
+    expect(json.shareLink.expiresAt).not.toBeNull();
+    expect(lastInsertValues?.expiresAt).toBeInstanceOf(Date);
+  });
 });

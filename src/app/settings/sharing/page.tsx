@@ -1,7 +1,17 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, FormEvent } from "react";
 import { SettingsLayout } from "@/components/settings/SettingsLayout";
+import { FIELD_LIMITS } from "@/lib/validate-request";
+
+const EXPIRY_OPTIONS = [
+  { days: 7, label: "7 days" },
+  { days: 30, label: "30 days" },
+  { days: 90, label: "90 days" },
+  { days: 365, label: "1 year" },
+] as const;
+
+const DEFAULT_EXPIRY_DAYS = 30;
 
 interface ShareLink {
   id: string;
@@ -24,11 +34,14 @@ export default function SharingSettingsPage() {
   const [includeNetWorth, setIncludeNetWorth] = useState(true);
   const [includeBalances, setIncludeBalances] = useState(false);
   const [includeTransactions, setIncludeTransactions] = useState(false);
+  const [expiresInDays, setExpiresInDays] = useState<number>(DEFAULT_EXPIRY_DAYS);
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   const fetchLinks = useCallback(async () => {
     try {
       const res = await fetch("/api/share-links");
+      if (!res.ok) return;
       const data = await res.json();
       setLinks(data.shareLinks ?? []);
     } catch (err) {
@@ -42,8 +55,14 @@ export default function SharingSettingsPage() {
     fetchLinks();
   }, [fetchLinks]);
 
-  async function handleCreate() {
+  async function handleCreate(e: FormEvent) {
+    e.preventDefault();
+    if (creating || (!includeNetWorth && !includeBalances && !includeTransactions)) {
+      return;
+    }
+
     setCreating(true);
+    setCreateError(null);
     try {
       const res = await fetch("/api/share-links", {
         method: "POST",
@@ -53,6 +72,7 @@ export default function SharingSettingsPage() {
           includeNetWorth,
           includeBalances,
           includeTransactions,
+          expiresInDays,
         }),
       });
 
@@ -61,10 +81,14 @@ export default function SharingSettingsPage() {
         setIncludeNetWorth(true);
         setIncludeBalances(false);
         setIncludeTransactions(false);
+        setExpiresInDays(DEFAULT_EXPIRY_DAYS);
         await fetchLinks();
+      } else {
+        setCreateError("Couldn't create the link. Try again.");
       }
     } catch (err) {
       console.error("Failed to create share link:", err);
+      setCreateError("Couldn't create the link. Try again.");
     } finally {
       setCreating(false);
     }
@@ -111,24 +135,29 @@ export default function SharingSettingsPage() {
         <h2 className="mb-4 text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
           Create New Link
         </h2>
-        <div className="space-y-4">
+        <form onSubmit={handleCreate} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+            <label
+              htmlFor="share-link-label"
+              className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+            >
               Label (optional)
             </label>
             <input
+              id="share-link-label"
               type="text"
+              maxLength={FIELD_LIMITS.LABEL}
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               placeholder="e.g., For accountant"
-              className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-colors focus:border-[var(--accent-blue)]"
+              className="h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] px-3 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-colors focus:border-[var(--accent-blue)] sm:h-10"
             />
           </div>
           <div className="space-y-2">
             <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               What to include
             </label>
-            <label className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+            <label className="flex cursor-pointer items-center gap-2 py-1 text-sm text-[var(--text-secondary)] sm:py-0">
               <input
                 type="checkbox"
                 checked={includeNetWorth}
@@ -137,7 +166,7 @@ export default function SharingSettingsPage() {
               />
               Net worth overview
             </label>
-            <label className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+            <label className="flex cursor-pointer items-center gap-2 py-1 text-sm text-[var(--text-secondary)] sm:py-0">
               <input
                 type="checkbox"
                 checked={includeBalances}
@@ -146,7 +175,7 @@ export default function SharingSettingsPage() {
               />
               Account balances
             </label>
-            <label className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+            <label className="flex cursor-pointer items-center gap-2 py-1 text-sm text-[var(--text-secondary)] sm:py-0">
               <input
                 type="checkbox"
                 checked={includeTransactions}
@@ -156,14 +185,39 @@ export default function SharingSettingsPage() {
               Transactions
             </label>
           </div>
+          <div>
+            <label
+              htmlFor="share-link-expiry"
+              className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+            >
+              Expires after
+            </label>
+            <select
+              id="share-link-expiry"
+              value={expiresInDays}
+              onChange={(e) => setExpiresInDays(Number(e.target.value))}
+              className="h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] px-3 text-sm text-[var(--text-primary)] outline-none transition-colors [color-scheme:dark] focus:border-[var(--accent-blue)] sm:h-10"
+            >
+              {EXPIRY_OPTIONS.map((option) => (
+                <option key={option.days} value={option.days}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {createError && (
+            <p role="alert" className="text-sm text-negative">
+              {createError}
+            </p>
+          )}
           <button
-            onClick={handleCreate}
+            type="submit"
             disabled={creating || (!includeNetWorth && !includeBalances && !includeTransactions)}
-            className="rounded-lg bg-[var(--accent-blue)] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="h-11 rounded-lg bg-[var(--accent-blue)] px-4 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50 sm:h-9"
           >
             {creating ? "Creating..." : "Create link"}
           </button>
-        </div>
+        </form>
       </div>
 
       {/* Existing links */}
@@ -178,18 +232,20 @@ export default function SharingSettingsPage() {
                 key={link.id}
                 className="rounded-lg bg-[var(--bg-tertiary)] p-3"
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-[var(--text-primary)]">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 break-words text-sm font-medium text-[var(--text-primary)]">
                     {link.label || "Unnamed link"}
                   </span>
-                  <div className="flex gap-2">
+                  <div className="flex shrink-0 gap-3">
                     <button
+                      type="button"
                       onClick={() => handleCopy(link)}
                       className="text-xs text-[var(--accent-blue)] hover:underline"
                     >
                       {copiedId === link.id ? "Copied!" : "Copy URL"}
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleRevoke(link.id)}
                       className="text-xs text-[var(--accent-red)] hover:underline"
                     >
@@ -197,7 +253,7 @@ export default function SharingSettingsPage() {
                     </button>
                   </div>
                 </div>
-                <div className="mt-1 flex gap-3 text-[10px] text-[var(--text-muted)]">
+                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
                   {link.includeNetWorth && <span>Net Worth</span>}
                   {link.includeBalances && <span>Balances</span>}
                   {link.includeTransactions && <span>Transactions</span>}
