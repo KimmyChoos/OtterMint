@@ -3,6 +3,27 @@
 import { useState, useEffect, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { SettingsLayout } from "@/components/settings/SettingsLayout";
+import {
+  defaultDevicePasskeyName,
+  runPlatformPasskeyAuthentication,
+  runPlatformPasskeyRegistration,
+} from "@/lib/auth/webauthn-client";
+
+interface PasskeyItem {
+  id: string;
+  name: string | null;
+  deviceType: string;
+  backedUp: boolean;
+  createdAt: string;
+}
+
+interface ConnectedAppItem {
+  clientId: string;
+  name: string;
+  resources: { identifier: string; name: string }[];
+  scopes: string[];
+  enabled: boolean;
+}
 
 interface UserInfo {
   id: string;
@@ -27,7 +48,12 @@ export default function ProfileSettingsPage() {
   const [deleteCode, setDeleteCode] = useState("");
   const [deleteMessage, setDeleteMessage] = useState("");
   const [otterIdEnabled, setOtterIdEnabled] = useState(false);
-  const [otterIdAccountUrl, setOtterIdAccountUrl] = useState<string | null>(null);
+  const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
+  const [connectedApps, setConnectedApps] = useState<ConnectedAppItem[]>([]);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyMessage, setPasskeyMessage] = useState("");
+  const [passkeyError, setPasskeyError] = useState(false);
+  const [faceIdLockEnabled, setFaceIdLockEnabled] = useState(false);
   const [deleteReauthReady, setDeleteReauthReady] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -57,17 +83,148 @@ export default function ProfileSettingsPage() {
       setShowDeleteConfirm(true);
       setDeleteReauthReady(true);
     }
+    try {
+      setFaceIdLockEnabled(localStorage.getItem("ottermint_faceid_lock") === "1");
+    } catch {
+      // Ignore storage errors.
+    }
     fetch("/api/auth/me")
       .then((res) => res.json())
       .then((data) => {
         if (data.user) {
           setUser(data.user);
           setDisplayName(data.user.displayName);
+          if (data.user.otterIdLinked) {
+            void loadPasskeysAndApps();
+          }
         }
         setOtterIdEnabled(Boolean(data.otterIdEnabled));
-        setOtterIdAccountUrl(data.otterIdAccountUrl || null);
       });
   }, []);
+
+  async function loadPasskeysAndApps() {
+    try {
+      const res = await fetch("/api/auth/otter-id/passkeys", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        passkeys?: PasskeyItem[];
+        apps?: ConnectedAppItem[];
+      };
+      setPasskeys(Array.isArray(data.passkeys) ? data.passkeys : []);
+      setConnectedApps(Array.isArray(data.apps) ? data.apps : []);
+    } catch {
+      // Ignore transient load errors.
+    }
+  }
+
+  async function handleAddPasskey() {
+    setPasskeyBusy(true);
+    setPasskeyMessage("");
+    setPasskeyError(false);
+    try {
+      await runPlatformPasskeyRegistration(defaultDevicePasskeyName());
+      setPasskeyMessage("Face ID added for this device.");
+      await loadPasskeysAndApps();
+    } catch (err) {
+      setPasskeyError(true);
+      setPasskeyMessage(
+        err instanceof Error && err.name === "NotAllowedError"
+          ? "Face ID setup was cancelled."
+          : err instanceof Error
+            ? err.message
+            : "Could not add Face ID on this device."
+      );
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
+
+  async function handleDeletePasskey(id: string) {
+    setPasskeyBusy(true);
+    setPasskeyMessage("");
+    setPasskeyError(false);
+    try {
+      const res = await fetch(`/api/auth/otter-id/passkeys?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setPasskeyError(true);
+        setPasskeyMessage(data.error || "Could not remove passkey.");
+        return;
+      }
+      setPasskeyMessage("Passkey removed.");
+      await loadPasskeysAndApps();
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
+
+  async function handleToggleFaceIdLock(next: boolean) {
+    setPasskeyMessage("");
+    setPasskeyError(false);
+    if (!next) {
+      try {
+        localStorage.removeItem("ottermint_faceid_lock");
+        window.dispatchEvent(new Event("ottermint:faceid-lock-changed"));
+      } catch {
+        // Ignore storage errors.
+      }
+      setFaceIdLockEnabled(false);
+      return;
+    }
+    if (passkeys.length === 0) {
+      setPasskeyError(true);
+      setPasskeyMessage("Add Face ID on this device first.");
+      return;
+    }
+    setPasskeyBusy(true);
+    try {
+      await runPlatformPasskeyAuthentication({ intent: "unlock" });
+      try {
+        localStorage.setItem("ottermint_faceid_lock", "1");
+        sessionStorage.setItem("ottermint_faceid_unlocked", "1");
+        window.dispatchEvent(new Event("ottermint:faceid-lock-changed"));
+      } catch {
+        // Ignore storage errors.
+      }
+      setFaceIdLockEnabled(true);
+      setPasskeyMessage("Face ID lock turned on for this device.");
+    } catch (err) {
+      setPasskeyError(true);
+      setPasskeyMessage(
+        err instanceof Error && err.name === "NotAllowedError"
+          ? "Face ID check was cancelled."
+          : err instanceof Error
+            ? err.message
+            : "Could not verify Face ID."
+      );
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
+
+  async function handleToggleConnectedApp(clientId: string, enabled: boolean) {
+    setPasskeyBusy(true);
+    setPasskeyMessage("");
+    setPasskeyError(false);
+    try {
+      const res = await fetch("/api/auth/otter-id/grants", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId, enabled }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setPasskeyError(true);
+        setPasskeyMessage(data.error || "Could not update connected app.");
+        return;
+      }
+      await loadPasskeysAndApps();
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
 
   async function handleSaveName(e: FormEvent) {
     e.preventDefault();
@@ -311,41 +468,149 @@ export default function ProfileSettingsPage() {
         </h2>
 
         {(otterIdEnabled || user.otterIdLinked) && (
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-xs font-medium text-[var(--text-secondary)]">
-                  Google &amp; Face ID (Otter ID)
-                </h3>
-                {user.otterIdLinked && (
-                  <span className="rounded-full bg-[var(--accent-green)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-green)]">
-                    Connected
-                  </span>
-                )}
+          <div className="mb-5 space-y-4 border-b border-[var(--border)] pb-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-xs font-medium text-[var(--text-secondary)]">
+                    Google &amp; Face ID
+                  </h3>
+                  {user.otterIdLinked && (
+                    <span className="rounded-full bg-[var(--accent-green)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-green)]">
+                      Connected
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  {user.otterIdLinked
+                    ? "Sign in across every Otter app with Google or this device's Face ID."
+                    : "Link Google sign-in to enable silent SSO and Face ID on this device."}
+                </p>
               </div>
-              <p className="mt-1 text-xs text-[var(--text-muted)]">
-                {user.otterIdLinked
-                  ? "Sign in across every Otter app with Google or Face ID passkeys."
-                  : "Link Google and Face ID passkey sign-in to this account."}
-              </p>
+              {!user.otterIdLinked && otterIdEnabled && (
+                <a
+                  href="/api/auth/otter-id/start?intent=link&redirect=%2Fsettings%2Fprofile"
+                  className="text-sm text-[var(--accent-blue)] hover:underline"
+                >
+                  Connect Google account
+                </a>
+              )}
             </div>
-            {user.otterIdLinked && otterIdAccountUrl ? (
-              <a
-                href={otterIdAccountUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-sm text-[var(--accent-blue)] hover:underline"
-              >
-                Manage Face ID
-              </a>
-            ) : otterIdEnabled ? (
-              <a
-                href="/api/auth/otter-id/start?intent=link&redirect=%2Fsettings%2Fprofile"
-                className="text-sm text-[var(--accent-blue)] hover:underline"
-              >
-                Connect Google account
-              </a>
-            ) : null}
+
+            {user.otterIdLinked && (
+              <>
+                <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">
+                      Face ID passkeys ({passkeys.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAddPasskey}
+                      disabled={passkeyBusy}
+                      className="text-xs font-medium text-[var(--accent-blue)] hover:underline disabled:opacity-50"
+                    >
+                      Add Face ID on this device
+                    </button>
+                  </div>
+                  {passkeys.length === 0 ? (
+                    <p className="text-xs text-[var(--text-muted)]">
+                      No Face ID passkeys saved yet. Uses only this device&apos;s built-in Face ID or Touch ID.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-[var(--border)]">
+                      {passkeys.map((pk) => (
+                        <li
+                          key={pk.id}
+                          className="flex items-center justify-between gap-2 py-2 text-xs"
+                        >
+                          <div>
+                            <p className="font-medium text-[var(--text-primary)]">
+                              {pk.name || "Face ID / Passkey"}
+                            </p>
+                            <p className="text-[var(--text-muted)]">
+                              Added {new Date(pk.createdAt).toLocaleDateString()}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePasskey(pk.id)}
+                            disabled={passkeyBusy}
+                            className="text-[var(--accent-red)] hover:underline disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--border)] pt-3 text-xs">
+                    <div>
+                      <p className="font-medium text-[var(--text-primary)]">
+                        Require Face ID when opening OtterMint
+                      </p>
+                      <p className="text-[var(--text-muted)]">
+                        Locks this browser after it sits in the background.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      aria-label="Require Face ID when opening OtterMint"
+                      checked={faceIdLockEnabled}
+                      disabled={passkeyBusy}
+                      onChange={(e) => void handleToggleFaceIdLock(e.target.checked)}
+                      className="h-4 w-4 accent-[var(--accent-blue)]"
+                    />
+                  </label>
+                </div>
+
+                {connectedApps.length > 0 && (
+                  <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] p-3">
+                    <p className="text-xs font-medium text-[var(--text-secondary)]">
+                      Connected Otter apps
+                    </p>
+                    <ul className="divide-y divide-[var(--border)]">
+                      {connectedApps.map((app) => (
+                        <li
+                          key={app.clientId}
+                          className="flex items-center justify-between gap-3 py-2 text-xs"
+                        >
+                          <div>
+                            <p className="font-medium text-[var(--text-primary)]">
+                              {app.name}
+                            </p>
+                            <p className="text-[var(--text-muted)]">
+                              Can read your own{" "}
+                              {app.resources.map((r) => r.name).join(", ") || "data"}
+                            </p>
+                          </div>
+                          <input
+                            type="checkbox"
+                            aria-label={`Allow ${app.name} to read my data`}
+                            checked={app.enabled}
+                            disabled={passkeyBusy}
+                            onChange={(e) =>
+                              void handleToggleConnectedApp(app.clientId, e.target.checked)
+                            }
+                            className="h-4 w-4 accent-[var(--accent-blue)]"
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {passkeyMessage && (
+                  <p
+                    role="status"
+                    className={`text-xs ${passkeyError ? "text-[var(--accent-red)]" : "text-[var(--accent-green)]"}`}
+                  >
+                    {passkeyMessage}
+                  </p>
+                )}
+              </>
+            )}
           </div>
         )}
 

@@ -9,6 +9,7 @@ import { isAgentScope, type AgentScope } from "@/lib/mcp/scopes";
 
 export const OTTER_ID_OAUTH_COOKIE = "otter_id_oauth";
 export const OTTER_ID_LINK_COOKIE = "otter_id_link_pending";
+export const OTTER_ID_PASSKEY_COOKIE = "otter_id_passkey_challenge";
 export const OTTER_ID_STATE_TTL_MS = 10 * 60 * 1000;
 export const OTTER_ID_REAUTH_MAX_AGE_MS = 5 * 60 * 1000;
 
@@ -29,9 +30,35 @@ export interface OtterIdOAuthCookiePayload {
   codeVerifier: string;
   intent: "login" | "link" | "reauth";
   redirect: string;
+  silent?: boolean;
   userId?: string;
   sessionId?: string;
   exp: number;
+}
+
+export interface OtterIdPasskeyCookiePayload {
+  challengeId: string;
+  kind: "register" | "authenticate";
+  sub?: string;
+  userId?: string;
+  redirect?: string;
+  exp: number;
+}
+
+export interface OtterIdPasskeySummary {
+  id: string;
+  name: string | null;
+  deviceType: string;
+  backedUp: boolean;
+  createdAt: string;
+}
+
+export interface OtterIdConnectedAppSummary {
+  clientId: string;
+  name: string;
+  resources: { identifier: string; name: string; enabled?: boolean }[];
+  scopes: string[];
+  enabled: boolean;
 }
 
 export interface OtterIdLinkCookiePayload {
@@ -148,11 +175,6 @@ export function getOtterIdConfig(): OtterIdConfig | null {
 
 export function isOtterIdEnabled(): boolean {
   return getOtterIdConfig() !== null;
-}
-
-export function getOtterIdAccountUrl(): string | null {
-  const config = getOtterIdConfig();
-  return config ? `${config.publicUrl}/account` : null;
 }
 
 export function sanitizeRelativeRedirect(
@@ -430,7 +452,7 @@ export async function verifyOtterIdMcpAccessToken(
         "content-type": "application/json",
         authorization: basicAuthHeader(config.clientId, config.clientSecret),
       },
-      body: JSON.stringify({ sub, clientId, jti, iat }),
+      body: JSON.stringify({ sub, clientId, resource: config.mcpResourceUrl, jti, iat }),
       signal: AbortSignal.timeout(3000),
       cache: "no-store",
     });
@@ -442,6 +464,230 @@ export async function verifyOtterIdMcpAccessToken(
   }
 
   return { sub, clientId, jti, iat, exp, scopes };
+}
+
+export async function listOtterIdPasskeys(
+  sub: string
+): Promise<OtterIdPasskeySummary[] | null> {
+  const config = getOtterIdConfig();
+  if (!config || !sub) return null;
+  try {
+    const res = await fetch(
+      `${config.internalUrl}/api/passkeys/user/${encodeURIComponent(sub)}`,
+      {
+        headers: {
+          authorization: basicAuthHeader(config.clientId, config.clientSecret),
+          accept: "application/json",
+        },
+        signal: AbortSignal.timeout(3000),
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as { passkeys?: OtterIdPasskeySummary[] };
+    return Array.isArray(body.passkeys) ? body.passkeys : [];
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteOtterIdPasskey(
+  sub: string,
+  passkeyId: string
+): Promise<boolean> {
+  const config = getOtterIdConfig();
+  if (!config || !sub || !passkeyId) return false;
+  try {
+    const res = await fetch(
+      `${config.internalUrl}/api/passkeys/user/${encodeURIComponent(sub)}/${encodeURIComponent(passkeyId)}`,
+      {
+        method: "DELETE",
+        headers: {
+          authorization: basicAuthHeader(config.clientId, config.clientSecret),
+        },
+        signal: AbortSignal.timeout(3000),
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return false;
+    const body = (await res.json()) as { ok?: unknown };
+    return body.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function startOtterIdPasskeyRegistration(input: {
+  sub: string;
+  origin: string;
+  name?: string;
+}): Promise<{ challengeId: string; options: unknown } | null> {
+  const config = getOtterIdConfig();
+  if (!config) return null;
+  try {
+    const res = await fetch(`${config.internalUrl}/api/passkeys/register/options`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: basicAuthHeader(config.clientId, config.clientSecret),
+      },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { challengeId?: unknown; options?: unknown };
+    if (typeof body.challengeId !== "string" || !body.options) return null;
+    return { challengeId: body.challengeId, options: body.options };
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyOtterIdPasskeyRegistration(input: {
+  sub: string;
+  challengeId: string;
+  origin: string;
+  name?: string;
+  response: unknown;
+}): Promise<{ ok: true; passkey: OtterIdPasskeySummary } | null> {
+  const config = getOtterIdConfig();
+  if (!config) return null;
+  try {
+    const res = await fetch(`${config.internalUrl}/api/passkeys/register/verify`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: basicAuthHeader(config.clientId, config.clientSecret),
+      },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { ok?: unknown; passkey?: OtterIdPasskeySummary };
+    if (body.ok !== true || !body.passkey) return null;
+    return { ok: true, passkey: body.passkey };
+  } catch {
+    return null;
+  }
+}
+
+export async function startOtterIdPasskeyAuthentication(input: {
+  origin: string;
+  sub?: string;
+}): Promise<{ challengeId: string; options: unknown } | null> {
+  const config = getOtterIdConfig();
+  if (!config) return null;
+  try {
+    const res = await fetch(`${config.internalUrl}/api/passkeys/authenticate/options`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: basicAuthHeader(config.clientId, config.clientSecret),
+      },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { challengeId?: unknown; options?: unknown };
+    if (typeof body.challengeId !== "string" || !body.options) return null;
+    return { challengeId: body.challengeId, options: body.options };
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyOtterIdPasskeyAuthentication(input: {
+  challengeId: string;
+  origin: string;
+  response: unknown;
+  expectedSub?: string;
+}): Promise<{ ok: true; sub: string; member: OtterIdMemberInfo } | null> {
+  const config = getOtterIdConfig();
+  if (!config) return null;
+  try {
+    const res = await fetch(`${config.internalUrl}/api/passkeys/authenticate/verify`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: basicAuthHeader(config.clientId, config.clientSecret),
+      },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      ok?: unknown;
+      sub?: unknown;
+      member?: OtterIdMemberInfo;
+    };
+    if (body.ok !== true || typeof body.sub !== "string" || !body.member?.active) {
+      return null;
+    }
+    return { ok: true, sub: body.sub, member: body.member };
+  } catch {
+    return null;
+  }
+}
+
+export async function listOtterIdGrants(
+  sub: string
+): Promise<OtterIdConnectedAppSummary[] | null> {
+  const config = getOtterIdConfig();
+  if (!config || !sub) return null;
+  try {
+    const res = await fetch(
+      `${config.internalUrl}/api/grants/${encodeURIComponent(sub)}`,
+      {
+        headers: {
+          authorization: basicAuthHeader(config.clientId, config.clientSecret),
+          accept: "application/json",
+        },
+        signal: AbortSignal.timeout(3000),
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as { apps?: OtterIdConnectedAppSummary[] };
+    return Array.isArray(body.apps) ? body.apps : [];
+  } catch {
+    return null;
+  }
+}
+
+export async function setOtterIdGrant(input: {
+  sub: string;
+  clientId: string;
+  resource?: string;
+  enabled: boolean;
+}): Promise<boolean> {
+  const config = getOtterIdConfig();
+  if (!config || !input.sub || !input.clientId) return false;
+  try {
+    const res = await fetch(
+      `${config.internalUrl}/api/grants/${encodeURIComponent(input.sub)}`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: basicAuthHeader(config.clientId, config.clientSecret),
+        },
+        body: JSON.stringify({
+          clientId: input.clientId,
+          ...(input.resource ? { resource: input.resource } : {}),
+          enabled: input.enabled,
+        }),
+        signal: AbortSignal.timeout(3000),
+        cache: "no-store",
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export function buildRedirectUrl(

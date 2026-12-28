@@ -113,3 +113,7 @@ End-to-end reports and visual verification captures are kept local outside this 
 ## Interfaces and Dependencies
 
 Environment variables (all optional): `OTTER_ID_URL` (public issuer base URL), `OTTER_ID_INTERNAL_URL` (optional server-to-server base URL defaulting to `OTTER_ID_URL`), `OTTERMINT_OIDC_CLIENT_ID` (defaults to `ottermint-web`), `OTTERMINT_OIDC_CLIENT_SECRET` (confidential client secret for Basic auth), and `OTTERMINT_PUBLIC_URL` (canonical public origin for `redirect_uri` and MCP `aud`; falls back to `PLAID_REDIRECT_URI` origin in production or `http://localhost:3000` in non-production). Uses the already-installed `jose` package (`^6.2.3`) and Node built-in `crypto`; adds zero new runtime npm dependencies.
+
+## Headless v2 Update (Silent SSO, Inline Platform Passkeys, Connected Apps)
+
+Updated the integration so the identity provider needs zero web portal UI: `/login` performs a one-time silent `prompt=none` SSO check (skipped after explicit sign-out `?logged_out=1`), all Face ID / Touch ID passkey registration, removal, sign-in, and device lock prompts run inline through confidential backend routes (`/api/auth/otter-id/passkeys/*`) enforcing `authenticatorAttachment: "platform"` and `userVerification: "required"`, and connected Otter apps are toggled inline in `/settings/profile` via `/api/auth/otter-id/grants`. `AppLockGate` in `src/app/layout.tsx` enforces optional Face ID lock on protected routes when enabled on a device.

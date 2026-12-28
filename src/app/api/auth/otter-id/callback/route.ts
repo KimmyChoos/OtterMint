@@ -1,14 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, sql } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { and, eq } from "drizzle-orm";
 import { withUser } from "@/lib/db/with-user";
 import { sessions, users } from "@/lib/db/schema";
 import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
-import {
-  createSession,
-  MFA_PENDING_DURATION_MS,
-  SESSION_DURATION_MS,
-} from "@/lib/auth/session";
 import {
   getExpiredCookieOptions,
   getSessionCookieOptions,
@@ -29,17 +23,12 @@ import {
   type OtterIdLinkCookiePayload,
   type OtterIdOAuthCookiePayload,
 } from "@/lib/auth/otter-id";
+import {
+  completeOtterIdLogin,
+  MFA_PENDING_DURATION_MS,
+  SESSION_DURATION_MS,
+} from "@/lib/auth/otter-id-login";
 import { logServerError } from "@/lib/logging";
-
-interface LookupOtterIdRow {
-  match_kind: "sub" | "email_collision";
-  id: string;
-  email: string;
-  display_name: string;
-  mfa_enabled: boolean;
-  has_password: boolean;
-  otter_id_sub: string | null;
-}
 
 function redirectWithClearedOAuth(url: URL): NextResponse {
   const response = NextResponse.redirect(url, 302);
@@ -77,6 +66,15 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = request.nextUrl;
     if (searchParams.get("error")) {
+      if (saved.silent) {
+        const params: Record<string, string> = { sso: "none" };
+        if (saved.redirect && saved.redirect !== "/") {
+          params.redirect = saved.redirect;
+        }
+        return redirectWithClearedOAuth(
+          buildRedirectUrl(config.publicOttermintUrl, "/login", params)
+        );
+      }
       return loginError("otter_id_cancelled");
     }
 
@@ -205,91 +203,52 @@ export async function GET(request: NextRequest) {
       return response;
     }
 
-    // Standard login flow
-    if (!member.email) {
-      return loginError("otter_id_failed");
+    const outcome = await completeOtterIdLogin({
+      sub: verified.sub,
+      member,
+      redirect: saved.redirect,
+    });
+    if (outcome.kind === "error") {
+      return loginError(outcome.code);
     }
-    const memberEmail = member.email;
-    const memberName = member.name ?? memberEmail.split("@")[0] ?? "Member";
-
-    const rows = (await db.execute(
-      sql`select * from lookup_user_for_otter_id(${verified.sub}, ${memberEmail})`
-    )) as unknown as LookupOtterIdRow[];
-    const match = rows[0];
-
-    if (match && match.match_kind === "email_collision") {
-      if (match.otter_id_sub !== null) {
-        return loginError("account_conflict");
-      }
-      // Never auto-link an existing password-based account by email alone.
-      const linkToken = sealCookiePayload<OtterIdLinkCookiePayload>({
-        sub: verified.sub,
-        email: match.email,
-        targetUserId: match.id,
-        redirect: saved.redirect,
-        exp: Date.now() + OTTER_ID_STATE_TTL_MS,
-      });
+    if (outcome.kind === "link_required") {
       const response = redirectWithClearedOAuth(
         buildRedirectUrl(config.publicOttermintUrl, "/login", {
           link: "otter-id",
-          email: match.email,
-          redirect: saved.redirect,
+          email: outcome.email,
+          redirect: outcome.redirect,
         })
       );
       response.cookies.set(
         OTTER_ID_LINK_COOKIE,
-        linkToken,
+        outcome.linkToken,
         getSessionCookieOptions(Math.floor(OTTER_ID_STATE_TTL_MS / 1000))
       );
       return response;
     }
-
-    let userId: string;
-    let mfaEnabled: boolean;
-    if (match && match.match_kind === "sub") {
-      userId = match.id;
-      mfaEnabled = match.mfa_enabled;
-    } else {
-      const createdRows = (await db.execute(
-        sql`select * from create_otter_id_user(${verified.sub}, ${memberEmail}, ${memberName}, ${new Date().toISOString()}::timestamptz)`
-      )) as unknown as {
-        id: string;
-        email: string;
-        display_name: string;
-        mfa_enabled: boolean;
-      }[];
-      userId = createdRows[0].id;
-      mfaEnabled = createdRows[0].mfa_enabled;
-    }
-
-    if (mfaEnabled) {
-      const pendingSessionId = await createSession(userId, {
-        durationMs: MFA_PENDING_DURATION_MS,
-        mfaPending: true,
-      });
+    if (outcome.kind === "mfa_required") {
       const mfaParams =
-        saved.redirect && saved.redirect !== "/"
-          ? { redirect: saved.redirect }
+        outcome.redirect && outcome.redirect !== "/"
+          ? { redirect: outcome.redirect }
           : undefined;
       const response = redirectWithClearedOAuth(
         buildRedirectUrl(config.publicOttermintUrl, "/auth/mfa-verify", mfaParams)
       );
       response.cookies.set(
         MFA_PENDING_COOKIE_NAME,
-        pendingSessionId,
+        outcome.pendingSessionId,
         getSessionCookieOptions(Math.floor(MFA_PENDING_DURATION_MS / 1000))
       );
       response.cookies.set(SESSION_COOKIE_NAME, "", getExpiredCookieOptions());
       return response;
     }
 
-    const sessionId = await createSession(userId);
     const response = redirectWithClearedOAuth(
-      buildRedirectUrl(config.publicOttermintUrl, saved.redirect)
+      buildRedirectUrl(config.publicOttermintUrl, outcome.redirect)
     );
     response.cookies.set(
       SESSION_COOKIE_NAME,
-      sessionId,
+      outcome.sessionId,
       getSessionCookieOptions(Math.floor(SESSION_DURATION_MS / 1000))
     );
     response.cookies.set(MFA_PENDING_COOKIE_NAME, "", getExpiredCookieOptions());
