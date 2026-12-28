@@ -9,6 +9,8 @@ interface UserInfo {
   email: string;
   displayName: string;
   mfaEnabled?: boolean;
+  hasPassword?: boolean;
+  otterIdLinked?: boolean;
 }
 
 export default function ProfileSettingsPage() {
@@ -24,6 +26,9 @@ export default function ProfileSettingsPage() {
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteCode, setDeleteCode] = useState("");
   const [deleteMessage, setDeleteMessage] = useState("");
+  const [otterIdEnabled, setOtterIdEnabled] = useState(false);
+  const [otterIdAccountUrl, setOtterIdAccountUrl] = useState<string | null>(null);
+  const [deleteReauthReady, setDeleteReauthReady] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   // Password change
@@ -47,6 +52,11 @@ export default function ProfileSettingsPage() {
   const [disableCode, setDisableCode] = useState("");
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("reauth") === "1" && params.get("deleteReauth") === "1") {
+      setShowDeleteConfirm(true);
+      setDeleteReauthReady(true);
+    }
     fetch("/api/auth/me")
       .then((res) => res.json())
       .then((data) => {
@@ -54,6 +64,8 @@ export default function ProfileSettingsPage() {
           setUser(data.user);
           setDisplayName(data.user.displayName);
         }
+        setOtterIdEnabled(Boolean(data.otterIdEnabled));
+        setOtterIdAccountUrl(data.otterIdAccountUrl || null);
       });
   }, []);
 
@@ -208,7 +220,9 @@ export default function ProfileSettingsPage() {
   }
 
   async function handleDeleteAccount() {
-    if (deleteConfirmText !== "DELETE" || !deletePassword) return;
+    const passwordless = user?.hasPassword === false;
+    if (deleteConfirmText !== "DELETE") return;
+    if (passwordless ? !deleteReauthReady : !deletePassword) return;
     setDeleting(true);
     setDeleteMessage("");
     try {
@@ -216,7 +230,9 @@ export default function ProfileSettingsPage() {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          password: deletePassword,
+          ...(passwordless
+            ? { useOtterIdReauth: true }
+            : { password: deletePassword }),
           ...(user?.mfaEnabled && { code: deleteCode }),
         }),
       });
@@ -294,7 +310,51 @@ export default function ProfileSettingsPage() {
           Security
         </h2>
 
-        {!showPasswordForm ? (
+        {(otterIdEnabled || user.otterIdLinked) && (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-medium text-[var(--text-secondary)]">
+                  Google &amp; Face ID (Otter ID)
+                </h3>
+                {user.otterIdLinked && (
+                  <span className="rounded-full bg-[var(--accent-green)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-green)]">
+                    Connected
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">
+                {user.otterIdLinked
+                  ? "Sign in across every Otter app with Google or Face ID passkeys."
+                  : "Link Google and Face ID passkey sign-in to this account."}
+              </p>
+            </div>
+            {user.otterIdLinked && otterIdAccountUrl ? (
+              <a
+                href={otterIdAccountUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sm text-[var(--accent-blue)] hover:underline"
+              >
+                Manage Face ID
+              </a>
+            ) : otterIdEnabled ? (
+              <a
+                href="/api/auth/otter-id/start?intent=link&redirect=%2Fsettings%2Fprofile"
+                className="text-sm text-[var(--accent-blue)] hover:underline"
+              >
+                Connect Google account
+              </a>
+            ) : null}
+          </div>
+        )}
+
+        {user.hasPassword === false ? (
+          <p className="text-sm text-[var(--text-muted)]">
+            This account signs in with Google or Face ID and does not have a
+            separate OtterMint password.
+          </p>
+        ) : !showPasswordForm ? (
           <button
             onClick={() => setShowPasswordForm(true)}
             className="text-sm text-[var(--accent-blue)] hover:underline"
@@ -569,13 +629,33 @@ export default function ProfileSettingsPage() {
               placeholder="Type DELETE to confirm"
               className="w-full rounded-lg border border-[var(--accent-red)]/30 bg-[var(--bg-tertiary)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none transition-colors focus:border-[var(--accent-red)]"
             />
-            <input
-              type="password"
-              value={deletePassword}
-              onChange={(e) => setDeletePassword(e.target.value)}
-              placeholder="Current password"
-              className="w-full rounded-lg border border-[var(--accent-red)]/30 bg-[var(--bg-tertiary)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none transition-colors focus:border-[var(--accent-red)]"
-            />
+            {user.hasPassword === false ? (
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] p-3 text-xs text-[var(--text-secondary)]">
+                {deleteReauthReady ? (
+                  <span className="text-[var(--accent-green)]">
+                    Identity confirmed. You can now delete this account.
+                  </span>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Confirm your identity with Google or Face ID before deleting.</span>
+                    <a
+                      href="/api/auth/otter-id/start?intent=reauth&redirect=%2Fsettings%2Fprofile%3FdeleteReauth%3D1"
+                      className="font-medium text-[var(--accent-blue)] hover:underline"
+                    >
+                      Confirm with Face ID or Google
+                    </a>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <input
+                type="password"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                placeholder="Current password"
+                className="w-full rounded-lg border border-[var(--accent-red)]/30 bg-[var(--bg-tertiary)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none transition-colors focus:border-[var(--accent-red)]"
+              />
+            )}
             {user.mfaEnabled && (
               <input
                 type="text"
@@ -594,7 +674,11 @@ export default function ProfileSettingsPage() {
               <button
                 onClick={handleDeleteAccount}
                 disabled={
-                  deleteConfirmText !== "DELETE" || !deletePassword || deleting
+                  deleteConfirmText !== "DELETE" ||
+                  (user.hasPassword === false
+                    ? !deleteReauthReady
+                    : !deletePassword) ||
+                  deleting
                 }
                 className="rounded-lg bg-[var(--accent-red)] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
               >

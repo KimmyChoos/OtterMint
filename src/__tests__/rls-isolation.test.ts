@@ -759,4 +759,99 @@ describe.skipIf(!APP_URL)("RLS full isolation", () => {
     );
     expect(seenByB).toHaveLength(0);
   });
+
+  // ────────────────────────────────────────────────────────────────────────
+  // Migration 0018: Otter ID passwordless users, safe linking, and OAuth
+  // agent_token_events / agent_mutation_receipts under forced RLS.
+  // ────────────────────────────────────────────────────────────────────────
+  it("users_auth_factor_present: rejects missing both factors and allows Google-only users", async () => {
+    await expect(
+      adminSql`insert into users (email, password_hash, otter_id_sub, display_name)
+        values (${"nofactor-" + SUFFIX + "@example.com"}, NULL, NULL, 'None')`
+    ).rejects.toThrow(/users_auth_factor_present/);
+
+    const oidSub = `oid-only-${SUFFIX}`;
+    const oidEmail = `oid-only-${SUFFIX}@example.com`;
+    const created = await asNobody((tx) =>
+      tx`select * from create_otter_id_user(${oidSub}, ${oidEmail}, 'Oid Only', now())`
+    );
+    expect(created).toHaveLength(1);
+    expect(created[0].email).toBe(oidEmail);
+
+    const lookedBySub = await asNobody((tx) =>
+      tx`select * from lookup_user_for_otter_id(${oidSub}, 'different@example.com')`
+    );
+    expect(lookedBySub).toHaveLength(1);
+    expect(lookedBySub[0].match_kind).toBe("sub");
+    expect(lookedBySub[0].has_password).toBe(false);
+
+    // Email collision with unlinked password user A must refuse auto-creation.
+    const collision = await asNobody((tx) =>
+      tx`select * from lookup_user_for_otter_id(${"other-sub-" + SUFFIX}, ${EMAIL_A.toUpperCase()})`
+    );
+    expect(collision).toHaveLength(1);
+    expect(collision[0].match_kind).toBe("email_collision");
+    expect(collision[0].has_password).toBe(true);
+    await expect(
+      asNobody((tx) =>
+        tx`select * from create_otter_id_user(${"other-sub-" + SUFFIX}, ${EMAIL_A}, 'Impostor', now())`
+      )
+    ).rejects.toThrow(/EMAIL_COLLISION/);
+
+    // Explicit link_user_otter_id binds C safely and rejects conflicts.
+    const cSub = `oid-c-${SUFFIX}`;
+    await asNobody((tx) => tx`select link_user_otter_id(${userC}::uuid, ${cSub})`);
+    await expect(
+      asNobody((tx) => tx`select link_user_otter_id(${userC}::uuid, ${"other-" + SUFFIX})`)
+    ).rejects.toThrow(/USER_ALREADY_LINKED/);
+    await expect(
+      asNobody((tx) => tx`select link_user_otter_id(${userA}::uuid, ${cSub})`)
+    ).rejects.toThrow(/SUB_ALREADY_LINKED/);
+
+    await adminSql`delete from users where id = ${created[0].id}`;
+  });
+
+  it("otter_id definers revoke PUBLIC/anon/authenticated and isolate oauth_client_id events & receipts", async () => {
+    const fns = [
+      "lookup_user_for_otter_id(text, text)",
+      "create_otter_id_user(text, text, text, timestamptz)",
+      "link_user_otter_id(uuid, text)",
+    ];
+    for (const fn of fns) {
+      const [pubExec] = await adminSql<{ can_exec: boolean }[]>`
+        select has_function_privilege('public', ${fn}, 'EXECUTE') as can_exec`;
+      expect(pubExec.can_exec).toBe(false);
+    }
+
+    // Actor check rejects NULL/NULL on both agent_token_events and agent_mutation_receipts.
+    await expect(
+      adminSql`insert into agent_token_events (user_id, token_id, oauth_client_id, tool_name, outcome, request_id)
+        values (${userA}, NULL, NULL, 'get_net_worth', 'allowed', ${"bad-actor-" + SUFFIX})`
+    ).rejects.toThrow(/agent_token_events_actor_check/);
+    await expect(
+      adminSql`insert into agent_mutation_receipts (user_id, token_id, oauth_client_id, tool_name, idempotency_key, request_hash, response_payload)
+        values (${userA}, NULL, NULL, 'create_manual_account', ${"bad-idem-" + SUFFIX}, 'h', ${adminSql.json({ ok: true })})`
+    ).rejects.toThrow(/agent_mutation_receipts_actor_check/);
+
+    // OAuth actor rows work under forced RLS and stay invisible to fellow household member B.
+    const oauthReqId = `oauth-req-${SUFFIX}`;
+    const oauthIdem = `oauth-idem-${SUFFIX}`;
+    await asUser(userA, (tx) =>
+      tx`insert into agent_token_events (user_id, token_id, oauth_client_id, tool_name, outcome, request_id)
+        values (${userA}, NULL, 'otter-server', 'get_net_worth', 'allowed', ${oauthReqId})`
+    );
+    await asUser(userA, (tx) =>
+      tx`insert into agent_mutation_receipts (user_id, token_id, oauth_client_id, tool_name, idempotency_key, request_hash, response_payload)
+        values (${userA}, NULL, 'otter-server', 'create_manual_account', ${oauthIdem}, 'h', ${tx.json({ ok: true })})`
+    );
+
+    const bEvents = await asUser(userB, (tx) =>
+      tx`select id from agent_token_events where request_id = ${oauthReqId}`
+    );
+    const bReceipts = await asUser(userB, (tx) =>
+      tx`select id from agent_mutation_receipts where idempotency_key = ${oauthIdem}`
+    );
+    expect(bEvents).toHaveLength(0);
+    expect(bReceipts).toHaveLength(0);
+  });
 });

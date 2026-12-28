@@ -10,6 +10,7 @@ import {
   users,
 } from "@/lib/db/schema";
 import { isMcpEnabled, isMcpWritesEnabled } from "@/lib/mcp/config";
+import { getOtterIdAccountUrl, isOtterIdEnabled } from "@/lib/auth/otter-id";
 import {
   expandPresetScopes,
   inferPresetFromScopes,
@@ -61,6 +62,7 @@ export async function GET() {
           .select({
             id: agentTokenEvents.id,
             tokenId: agentTokenEvents.tokenId,
+            oauthClientId: agentTokenEvents.oauthClientId,
             toolName: agentTokenEvents.toolName,
             outcome: agentTokenEvents.outcome,
             requestId: agentTokenEvents.requestId,
@@ -71,7 +73,11 @@ export async function GET() {
           .orderBy(desc(agentTokenEvents.createdAt))
           .limit(50),
         tx
-          .select({ mfaEnabled: users.mfaEnabled })
+          .select({
+            mfaEnabled: users.mfaEnabled,
+            passwordHash: users.passwordHash,
+            otterIdSub: users.otterIdSub,
+          })
           .from(users)
           .where(eq(users.id, userId))
           .limit(1),
@@ -87,12 +93,18 @@ export async function GET() {
         events: eventRows.map((event) => ({
           id: event.id,
           tokenId: event.tokenId,
+          oauthClientId: event.oauthClientId ?? null,
           toolName: event.toolName,
           outcome: event.outcome,
           requestId: event.requestId,
           createdAt: event.createdAt.toISOString(),
         })),
         mfaEnabled: Boolean(userRows[0]?.mfaEnabled),
+        hasPassword:
+          userRows[0]?.passwordHash !== undefined
+            ? Boolean(userRows[0].passwordHash)
+            : true,
+        otterIdLinked: Boolean(userRows[0]?.otterIdSub),
         inHousehold: membershipRows.length > 0,
       };
     });
@@ -102,6 +114,8 @@ export async function GET() {
         ...data,
         mcpEnabled: isMcpEnabled(),
         mcpWritesEnabled: isMcpWritesEnabled(),
+        otterIdEnabled: isOtterIdEnabled(),
+        otterIdAccountUrl: getOtterIdAccountUrl(),
       },
       { headers: NO_STORE_HEADERS }
     );
@@ -194,6 +208,7 @@ export async function POST(request: NextRequest) {
         password: input.password,
         code: input.code,
         sessionId,
+        useOtterIdReauth: input.useOtterIdReauth === true,
       });
       if (!reauth.ok) {
         return {

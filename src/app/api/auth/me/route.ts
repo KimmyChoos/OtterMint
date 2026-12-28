@@ -4,6 +4,7 @@ import { users } from "@/lib/db/schema";
 import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
 import { eq } from "drizzle-orm";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
+import { getOtterIdAccountUrl, isOtterIdEnabled } from "@/lib/auth/otter-id";
 import { FIELD_LIMITS, validateBoundedString } from "@/lib/validate-request";
 import { withUser } from "@/lib/db/with-user";
 
@@ -18,6 +19,8 @@ export async function GET() {
           email: users.email,
           displayName: users.displayName,
           mfaEnabled: users.mfaEnabled,
+          passwordHash: users.passwordHash,
+          otterIdSub: users.otterIdSub,
         })
         .from(users)
         .where(eq(users.id, userId))
@@ -27,7 +30,19 @@ export async function GET() {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ user });
+    return NextResponse.json({
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        mfaEnabled: user.mfaEnabled,
+        hasPassword:
+          user.passwordHash !== undefined ? Boolean(user.passwordHash) : true,
+        otterIdLinked: Boolean(user.otterIdSub),
+      },
+      otterIdEnabled: isOtterIdEnabled(),
+      otterIdAccountUrl: getOtterIdAccountUrl(),
+    });
   } catch (error) {
     if (isAuthError(error)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -101,6 +116,15 @@ export async function PUT(request: NextRequest) {
 
         if (!user) {
           passwordError = { error: "User not found", status: 404 };
+          return null;
+        }
+
+        if (!user.passwordHash) {
+          passwordError = {
+            error:
+              "This account signs in with Google and does not have a password",
+            status: 400,
+          };
           return null;
         }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, FormEvent } from "react";
+import { Suspense, useEffect, useState, FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 
@@ -17,6 +17,7 @@ function RegisterForm() {
   const searchParams = useSearchParams();
   const inviteToken = searchParams.get("invite");
 
+  const [otterIdEnabled, setOtterIdEnabled] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -24,6 +25,19 @@ function RegisterForm() {
   const [consentGiven, setConsentGiven] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/otter-id/config", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { enabled: false }))
+      .then((data: { enabled?: boolean }) => {
+        if (active) setOtterIdEnabled(Boolean(data.enabled));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -85,6 +99,28 @@ function RegisterForm() {
               Create your account
             </p>
           </div>
+
+          {otterIdEnabled && (
+            <div className="mb-5 space-y-2.5">
+              <a
+                href={`/api/auth/otter-id/start?intent=login&method=google${inviteToken ? `&invite=${encodeURIComponent(inviteToken)}` : ""}`}
+                className="flex min-h-10 w-full items-center justify-center rounded-lg bg-[var(--accent-mint)] px-4 py-2 text-sm font-medium text-[var(--bg-primary)] transition-opacity hover:opacity-90"
+              >
+                Continue with Google
+              </a>
+              <a
+                href={`/api/auth/otter-id/start?intent=login&method=passkey${inviteToken ? `&invite=${encodeURIComponent(inviteToken)}` : ""}`}
+                className="flex min-h-10 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                Sign in with Face ID / Passkey
+              </a>
+              <div className="flex items-center gap-3 pt-2 text-[11px] text-[var(--text-muted)]">
+                <span className="h-px flex-1 bg-[var(--border)]" />
+                <span>or create a password account</span>
+                <span className="h-px flex-1 bg-[var(--border)]" />
+              </div>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>

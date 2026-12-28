@@ -1,0 +1,460 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from "crypto";
+import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
+import { isAgentScope, type AgentScope } from "@/lib/mcp/scopes";
+
+export const OTTER_ID_OAUTH_COOKIE = "otter_id_oauth";
+export const OTTER_ID_LINK_COOKIE = "otter_id_link_pending";
+export const OTTER_ID_STATE_TTL_MS = 10 * 60 * 1000;
+export const OTTER_ID_REAUTH_MAX_AGE_MS = 5 * 60 * 1000;
+
+export interface OtterIdConfig {
+  publicUrl: string;
+  internalUrl: string;
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  publicOttermintUrl: string;
+  redirectUri: string;
+  mcpResourceUrl: string;
+}
+
+export interface OtterIdOAuthCookiePayload {
+  state: string;
+  nonce: string;
+  codeVerifier: string;
+  intent: "login" | "link" | "reauth";
+  redirect: string;
+  userId?: string;
+  sessionId?: string;
+  exp: number;
+}
+
+export interface OtterIdLinkCookiePayload {
+  sub: string;
+  email: string;
+  targetUserId: string;
+  redirect: string;
+  exp: number;
+}
+
+export interface OtterIdMemberInfo {
+  active: boolean;
+  owner?: boolean;
+  email?: string;
+  name?: string;
+}
+
+export interface VerifiedOtterIdToken {
+  sub: string;
+  owner: boolean;
+}
+
+export interface VerifiedOtterIdMcpToken {
+  sub: string;
+  clientId: string;
+  jti: string;
+  iat: number;
+  exp: number;
+  scopes: AgentScope[];
+}
+
+const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+let ephemeralDevKey: Buffer | null = null;
+
+export function clearOtterIdJwksCache(): void {
+  jwksCache.clear();
+}
+
+function stripTrailingSlash(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+function isValidHttpUrl(raw: string | undefined): raw is string {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function resolvePublicOttermintOrigin(): string | null {
+  const configured = process.env.OTTERMINT_PUBLIC_URL?.trim();
+  if (configured) {
+    if (!isValidHttpUrl(configured)) return null;
+    return new URL(configured).origin;
+  }
+
+  if (process.env.NODE_ENV !== "production") {
+    return "http://localhost:3000";
+  }
+
+  const plaidRedirect = process.env.PLAID_REDIRECT_URI?.trim();
+  if (isValidHttpUrl(plaidRedirect)) {
+    return new URL(plaidRedirect).origin;
+  }
+
+  return null;
+}
+
+/**
+ * Reads Otter ID configuration dynamically from process.env so tests and
+ * deployments can enable or disable it without module reloads.
+ * Never derives redirect_uri or MCP audience from an unvalidated Host header.
+ */
+export function getOtterIdConfig(): OtterIdConfig | null {
+  const publicUrlRaw = process.env.OTTER_ID_URL?.trim();
+  const clientSecret = process.env.OTTERMINT_OIDC_CLIENT_SECRET?.trim();
+  if (!isValidHttpUrl(publicUrlRaw) || !clientSecret) {
+    return null;
+  }
+
+  const internalUrlRaw = process.env.OTTER_ID_INTERNAL_URL?.trim();
+  const internalUrl = internalUrlRaw
+    ? isValidHttpUrl(internalUrlRaw)
+      ? stripTrailingSlash(internalUrlRaw)
+      : null
+    : stripTrailingSlash(publicUrlRaw);
+  if (!internalUrl) {
+    return null;
+  }
+
+  const publicOttermintUrl = resolvePublicOttermintOrigin();
+  if (!publicOttermintUrl) {
+    return null;
+  }
+
+  const publicUrl = stripTrailingSlash(publicUrlRaw);
+  const clientId =
+    process.env.OTTERMINT_OIDC_CLIENT_ID?.trim() || "ottermint-web";
+
+  return {
+    publicUrl,
+    internalUrl,
+    issuer: `${publicUrl}/api/auth`,
+    clientId,
+    clientSecret,
+    publicOttermintUrl,
+    redirectUri: `${publicOttermintUrl}/api/auth/otter-id/callback`,
+    mcpResourceUrl: `${publicOttermintUrl}/api/mcp`,
+  };
+}
+
+export function isOtterIdEnabled(): boolean {
+  return getOtterIdConfig() !== null;
+}
+
+export function getOtterIdAccountUrl(): string | null {
+  const config = getOtterIdConfig();
+  return config ? `${config.publicUrl}/account` : null;
+}
+
+export function sanitizeRelativeRedirect(
+  raw: string | null | undefined
+): string {
+  if (typeof raw !== "string" || raw.length === 0) return "/";
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) {
+    return "/";
+  }
+  return raw;
+}
+
+export function createPkcePair(): {
+  codeVerifier: string;
+  codeChallenge: string;
+} {
+  const codeVerifier = randomBytes(32).toString("base64url");
+  const codeChallenge = createHash("sha256")
+    .update(codeVerifier, "utf8")
+    .digest("base64url");
+  return { codeVerifier, codeChallenge };
+}
+
+export function randomToken(bytes = 24): string {
+  return randomBytes(bytes).toString("base64url");
+}
+
+function getCookieKey(): Buffer {
+  const hex = process.env.ENCRYPTION_KEY;
+  if (hex && /^[0-9a-f]{64}$/i.test(hex)) {
+    return createHash("sha256")
+      .update(Buffer.from(hex, "hex"))
+      .update("otter-id-cookie-v1")
+      .digest();
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "ENCRYPTION_KEY must be a 64-character hex string in production"
+    );
+  }
+  if (!ephemeralDevKey) {
+    ephemeralDevKey = randomBytes(32);
+  }
+  return ephemeralDevKey;
+}
+
+export function sealCookiePayload<T extends { exp: number }>(
+  payload: T
+): string {
+  const key = getCookieKey();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify(payload), "utf8"),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  return [
+    iv.toString("base64url"),
+    tag.toString("base64url"),
+    ciphertext.toString("base64url"),
+  ].join(".");
+}
+
+export function unsealCookiePayload<T extends { exp: number }>(
+  raw: string | undefined
+): T | null {
+  if (!raw) return null;
+  const parts = raw.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const key = getCookieKey();
+    const iv = Buffer.from(parts[0], "base64url");
+    const tag = Buffer.from(parts[1], "base64url");
+    const ciphertext = Buffer.from(parts[2], "base64url");
+    const decipher = createDecipheriv("aes-256-gcm", key, iv, {
+      authTagLength: 16,
+    });
+    decipher.setAuthTag(tag);
+    const plaintext = Buffer.concat([
+      decipher.update(ciphertext),
+      decipher.final(),
+    ]).toString("utf8");
+    const parsed = JSON.parse(plaintext) as T;
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      typeof parsed.exp !== "number" ||
+      parsed.exp <= Date.now()
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function getJwks(internalUrl: string) {
+  const jwksUrl = `${internalUrl}/api/auth/jwks`;
+  let remote = jwksCache.get(jwksUrl);
+  if (!remote) {
+    remote = createRemoteJWKSet(new URL(jwksUrl));
+    jwksCache.set(jwksUrl, remote);
+  }
+  return remote;
+}
+
+function basicAuthHeader(clientId: string, clientSecret: string): string {
+  return `Basic ${Buffer.from(`${clientId}:${clientSecret}`, "utf8").toString("base64")}`;
+}
+
+export async function exchangeOtterIdAuthorizationCode(input: {
+  code: string;
+  codeVerifier: string;
+}): Promise<{ idToken: string; accessToken?: string } | null> {
+  const config = getOtterIdConfig();
+  if (!config) return null;
+
+  try {
+    const response = await fetch(`${config.internalUrl}/api/auth/oauth2/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: basicAuthHeader(config.clientId, config.clientSecret),
+      },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: input.code,
+        redirect_uri: config.redirectUri,
+        code_verifier: input.codeVerifier,
+      }),
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+    const body = (await response.json()) as {
+      id_token?: unknown;
+      access_token?: unknown;
+    };
+    if (typeof body.id_token !== "string" || body.id_token.length === 0) {
+      return null;
+    }
+    return {
+      idToken: body.id_token,
+      accessToken:
+        typeof body.access_token === "string" ? body.access_token : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyOtterIdToken(
+  idToken: string,
+  expectedNonce: string
+): Promise<VerifiedOtterIdToken | null> {
+  const config = getOtterIdConfig();
+  if (!config) return null;
+
+  try {
+    const { payload } = await jwtVerify(idToken, getJwks(config.internalUrl), {
+      issuer: config.issuer,
+      audience: config.clientId,
+    });
+    if (payload.nonce !== expectedNonce) return null;
+    if (typeof payload.sub !== "string" || payload.sub.length === 0) {
+      return null;
+    }
+
+    return {
+      sub: payload.sub,
+      owner: payload["https://otter.id/owner"] === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchOtterIdMember(
+  sub: string
+): Promise<OtterIdMemberInfo> {
+  const config = getOtterIdConfig();
+  if (!config || !sub) return { active: false };
+
+  try {
+    const response = await fetch(
+      `${config.internalUrl}/api/household/member/${encodeURIComponent(sub)}`,
+      {
+        method: "GET",
+        headers: {
+          authorization: basicAuthHeader(config.clientId, config.clientSecret),
+          accept: "application/json",
+        },
+        signal: AbortSignal.timeout(3000),
+        cache: "no-store",
+      }
+    );
+    if (!response.ok) return { active: false };
+    const body = (await response.json()) as {
+      active?: unknown;
+      owner?: unknown;
+      email?: unknown;
+      name?: unknown;
+    };
+    if (body.active !== true) return { active: false };
+    return {
+      active: true,
+      owner: body.owner === true,
+      email:
+        typeof body.email === "string" && body.email.includes("@")
+          ? body.email.trim().toLowerCase()
+          : undefined,
+      name:
+        typeof body.name === "string" && body.name.trim().length > 0
+          ? body.name.trim()
+          : undefined,
+    };
+  } catch {
+    return { active: false };
+  }
+}
+
+function extractClientId(payload: JWTPayload): string | null {
+  if (typeof payload.azp === "string" && payload.azp.length > 0) {
+    return payload.azp;
+  }
+  if (typeof payload.client_id === "string" && payload.client_id.length > 0) {
+    return payload.client_id;
+  }
+  return null;
+}
+
+export async function verifyOtterIdMcpAccessToken(
+  rawJwt: string
+): Promise<VerifiedOtterIdMcpToken | null> {
+  const config = getOtterIdConfig();
+  if (!config) return null;
+
+  let payload: JWTPayload;
+  try {
+    const verified = await jwtVerify(rawJwt, getJwks(config.internalUrl), {
+      issuer: config.issuer,
+      audience: config.mcpResourceUrl,
+    });
+    payload = verified.payload;
+  } catch {
+    return null;
+  }
+
+  const sub = typeof payload.sub === "string" ? payload.sub : "";
+  const jti = typeof payload.jti === "string" ? payload.jti : "";
+  const iat = typeof payload.iat === "number" && Number.isFinite(payload.iat) ? payload.iat : NaN;
+  const exp = typeof payload.exp === "number" && Number.isFinite(payload.exp) ? payload.exp : NaN;
+  const clientId = extractClientId(payload) ?? "";
+
+  if (!sub || !jti || !clientId || Number.isNaN(iat) || Number.isNaN(exp)) {
+    return null;
+  }
+
+  const rawScopes =
+    typeof payload.scope === "string"
+      ? payload.scope.split(/\s+/).filter(Boolean)
+      : [];
+  const scopes = rawScopes.filter(isAgentScope);
+  if (scopes.length === 0) {
+    return null;
+  }
+
+  // Fail closed on revocation check errors or inactive grants.
+  try {
+    const checkRes = await fetch(`${config.internalUrl}/api/grants/check`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: basicAuthHeader(config.clientId, config.clientSecret),
+      },
+      body: JSON.stringify({ sub, clientId, jti, iat }),
+      signal: AbortSignal.timeout(3000),
+      cache: "no-store",
+    });
+    if (!checkRes.ok) return null;
+    const body = (await checkRes.json()) as { active?: unknown };
+    if (body.active !== true) return null;
+  } catch {
+    return null;
+  }
+
+  return { sub, clientId, jti, iat, exp, scopes };
+}
+
+export function buildRedirectUrl(
+  baseOrigin: string,
+  relativePath: string,
+  params?: Record<string, string>
+): URL {
+  const safePath = sanitizeRelativeRedirect(relativePath);
+  const url = new URL(safePath, baseOrigin);
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      url.searchParams.set(k, v);
+    }
+  }
+  return url;
+}

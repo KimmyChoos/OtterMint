@@ -11,6 +11,10 @@ const PUBLIC_PATHS = [
   "/api/auth/register",
   "/api/auth/logout",
   "/api/auth/mfa/verify",
+  "/api/auth/otter-id/config",
+  "/api/auth/otter-id/start",
+  "/api/auth/otter-id/callback",
+  "/api/auth/otter-id/link",
   "/api/plaid/webhook",
   "/api/mcp",
 ];
