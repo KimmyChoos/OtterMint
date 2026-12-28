@@ -189,10 +189,11 @@ async function authenticateAndLimit(request: Request, requestId: string) {
     };
   }
 
-  const tokenLimit = await checkRateLimit("mcpToken", auth.tokenId);
+  const tokenLimit = await checkRateLimit("mcpToken", auth.rateLimitKey);
   if (!tokenLimit.success) {
     await recordAgentTokenEvent(auth.userId, {
       tokenId: auth.tokenId,
+      oauthClientId: auth.oauthClientId,
       toolName: "mcp:transport",
       outcome: "rate_limited",
       requestId,
@@ -300,6 +301,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!toolAuth.allowed) {
     await recordAgentTokenEvent(auth.userId, {
       tokenId: auth.tokenId,
+      oauthClientId: auth.oauthClientId,
       toolName: toolAuth.toolName,
       outcome: "denied",
       requestId,

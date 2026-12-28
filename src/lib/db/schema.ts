@@ -34,7 +34,9 @@ import {
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   email: text("email").notNull().unique(),
-  passwordHash: text("password_hash").notNull(),
+  passwordHash: text("password_hash"),
+  otterIdSub: text("otter_id_sub").unique(),
+  otterIdLinkedAt: timestamp("otter_id_linked_at", { withTimezone: true }),
   displayName: text("display_name").notNull(),
   consentGivenAt: timestamp("consent_given_at", { withTimezone: true }),
   totpSecret: text("totp_secret"),
@@ -60,6 +62,7 @@ export const sessions = pgTable(
     mfaPending: boolean("mfa_pending").notNull().default(false),
     mfaFailedAttempts: integer("mfa_failed_attempts").notNull().default(0),
     mfaLockedUntil: timestamp("mfa_locked_until", { withTimezone: true }),
+    reauthenticatedAt: timestamp("reauthenticated_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -575,9 +578,10 @@ export const agentTokenEvents = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    tokenId: uuid("token_id")
-      .notNull()
-      .references(() => agentTokens.id, { onDelete: "cascade" }),
+    tokenId: uuid("token_id").references(() => agentTokens.id, {
+      onDelete: "cascade",
+    }),
+    oauthClientId: text("oauth_client_id"),
     toolName: text("tool_name").notNull(),
     outcome: text("outcome").notNull(),
     requestId: text("request_id").notNull(),
@@ -599,9 +603,10 @@ export const agentMutationReceipts = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    tokenId: uuid("token_id")
-      .notNull()
-      .references(() => agentTokens.id, { onDelete: "cascade" }),
+    tokenId: uuid("token_id").references(() => agentTokens.id, {
+      onDelete: "cascade",
+    }),
+    oauthClientId: text("oauth_client_id"),
     toolName: text("tool_name").notNull(),
     idempotencyKey: text("idempotency_key").notNull(),
     requestHash: text("request_hash").notNull(),

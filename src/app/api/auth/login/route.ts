@@ -22,9 +22,14 @@ import {
 import { logServerError } from "@/lib/logging";
 import { enforceRateLimit, getClientIp } from "@/lib/rate-limit";
 
+// Precomputed cost-12 bcrypt hash used when an account has no local password
+// so response timing matches a normal password mismatch.
+const DUMMY_BCRYPT_HASH =
+  "$2b$12$C6UzMDM.H6dfI/f/IKxGhu6D6w1N8B7aP6r6V7nC4X1qG5j2K9W3S";
+
 interface LoginUserRow {
   id: string;
-  password_hash: string;
+  password_hash: string | null;
   display_name: string;
   email: string;
   mfa_enabled: boolean;
@@ -87,7 +92,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const passwordValid = await verifyPassword(password, user.password_hash);
+    const passwordValid = user.password_hash
+      ? await verifyPassword(password, user.password_hash)
+      : await verifyPassword(password, DUMMY_BCRYPT_HASH).then(() => false);
     if (!passwordValid) {
       const lockoutState = getLockoutState({
         failedAttempts: user.failed_login_attempts,

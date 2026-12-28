@@ -47,7 +47,8 @@ export async function withMutationIdempotency(
   tx: WithUserTx,
   input: {
     userId: string;
-    tokenId: string;
+    tokenId: string | null;
+    oauthClientId?: string;
     toolName: string;
     mutationId?: string;
     canonicalArgs: unknown;
@@ -98,7 +99,8 @@ export async function withMutationIdempotency(
   if (result.ok) {
     await tx.insert(agentMutationReceipts).values({
       userId: input.userId,
-      tokenId: input.tokenId,
+      tokenId: input.tokenId ?? null,
+      oauthClientId: input.oauthClientId ?? null,
       toolName: input.toolName,
       idempotencyKey: input.mutationId,
       requestHash,

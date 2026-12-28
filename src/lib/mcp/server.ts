@@ -51,6 +51,7 @@ export function createMcpServerForToken(
       const payload = {
         token: {
           id: auth.tokenId,
+          oauthClientId: auth.oauthClientId ?? null,
           label: auth.label,
           prefix: auth.tokenPrefix,
           expiresAt: auth.expiresAt,
@@ -64,6 +65,7 @@ export function createMcpServerForToken(
 
       await recordAgentTokenEvent(auth.userId, {
         tokenId: auth.tokenId,
+        oauthClientId: auth.oauthClientId,
         toolName: "resource:ottermint://access",
         outcome: "allowed",
         requestId: options.requestId,
@@ -98,6 +100,7 @@ export function createMcpServerForToken(
         if (!authCheck.allowed) {
           await recordAgentTokenEvent(auth.userId, {
             tokenId: auth.tokenId,
+            oauthClientId: auth.oauthClientId,
             toolName: tool.name,
             outcome: "denied",
             requestId: options.requestId,
@@ -121,6 +124,7 @@ export function createMcpServerForToken(
           });
           await recordAgentTokenEvent(auth.userId, {
             tokenId: auth.tokenId,
+            oauthClientId: auth.oauthClientId,
             toolName: tool.name,
             outcome: result.denied
               ? "denied"
@@ -142,6 +146,7 @@ export function createMcpServerForToken(
           logServerError(`MCP tool ${tool.name} failed`, error);
           await recordAgentTokenEvent(auth.userId, {
             tokenId: auth.tokenId,
+            oauthClientId: auth.oauthClientId,
             toolName: tool.name,
             outcome: "error",
             requestId: options.requestId,

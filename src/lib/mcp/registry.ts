@@ -315,6 +315,7 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
         withMutationIdempotency(tx, {
           userId: ctx.auth.userId,
           tokenId: ctx.auth.tokenId,
+          oauthClientId: ctx.auth.oauthClientId,
           toolName: "create_manual_account",
           mutationId: args.mutationId,
           canonicalArgs: {
@@ -397,6 +398,7 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
         withMutationIdempotency(tx, {
           userId: ctx.auth.userId,
           tokenId: ctx.auth.tokenId,
+          oauthClientId: ctx.auth.oauthClientId,
           toolName: "update_manual_account",
           mutationId: args.mutationId,
           canonicalArgs: {
@@ -475,6 +477,7 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
         withMutationIdempotency(tx, {
           userId: ctx.auth.userId,
           tokenId: ctx.auth.tokenId,
+          oauthClientId: ctx.auth.oauthClientId,
           toolName: "delete_manual_account",
           mutationId: args.mutationId,
           canonicalArgs: { id: args.id },
@@ -617,6 +620,7 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
         withMutationIdempotency(tx, {
           userId: ctx.auth.userId,
           tokenId: ctx.auth.tokenId,
+          oauthClientId: ctx.auth.oauthClientId,
           toolName: "set_transaction_category",
           mutationId: args.mutationId,
           canonicalArgs: {
@@ -670,6 +674,7 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
         withMutationIdempotency(tx, {
           userId: ctx.auth.userId,
           tokenId: ctx.auth.tokenId,
+          oauthClientId: ctx.auth.oauthClientId,
           toolName: "reset_transaction_category",
           mutationId: args.mutationId,
           canonicalArgs: { transactionId: args.transactionId },
@@ -783,6 +788,7 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
         withMutationIdempotency(tx, {
           userId: ctx.auth.userId,
           tokenId: ctx.auth.tokenId,
+          oauthClientId: ctx.auth.oauthClientId,
           toolName: "remember_category",
           mutationId: args.mutationId,
           canonicalArgs: {
@@ -833,6 +839,7 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
         withMutationIdempotency(tx, {
           userId: ctx.auth.userId,
           tokenId: ctx.auth.tokenId,
+          oauthClientId: ctx.auth.oauthClientId,
           toolName: "forget_category",
           mutationId: args.mutationId,
           canonicalArgs: { id: args.id },
@@ -1188,6 +1195,7 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
         withMutationIdempotency(tx, {
           userId: ctx.auth.userId,
           tokenId: ctx.auth.tokenId,
+          oauthClientId: ctx.auth.oauthClientId,
           toolName: "save_fire_plan",
           mutationId: args.mutationId,
           canonicalArgs: {

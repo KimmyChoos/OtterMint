@@ -15,7 +15,8 @@ export type AgentTokenEventOutcome =
 export async function recordAgentTokenEvent(
   userId: string,
   event: {
-    tokenId: string;
+    tokenId: string | null;
+    oauthClientId?: string;
     toolName: string;
     outcome: AgentTokenEventOutcome;
     requestId: string;
@@ -25,7 +26,8 @@ export async function recordAgentTokenEvent(
     await withUser(userId, (tx) =>
       tx.insert(agentTokenEvents).values({
         userId,
-        tokenId: event.tokenId,
+        tokenId: event.tokenId ?? null,
+        oauthClientId: event.oauthClientId ?? null,
         toolName: event.toolName.slice(0, 120),
         outcome: event.outcome,
         requestId: event.requestId.slice(0, 120),

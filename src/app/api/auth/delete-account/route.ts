@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { TOTP } from "otpauth";
-import { users, plaidItems } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
+import { users, plaidItems, sessions } from "@/lib/db/schema";
+import { and, eq } from "drizzle-orm";
 import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
 import { withUser } from "@/lib/db/with-user";
 import { verifyPassword } from "@/lib/auth/password";
+import { OTTER_ID_REAUTH_MAX_AGE_MS } from "@/lib/auth/otter-id";
 import { plaidClient } from "@/lib/plaid";
 import { decrypt } from "@/lib/crypto";
 import {
@@ -14,14 +15,18 @@ import {
 } from "@/lib/auth/cookies";
 import { logServerError } from "@/lib/logging";
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function DELETE(request: NextRequest) {
   try {
     const userId = await getUserId();
     const body = await request.json().catch(() => ({}));
     const password = body?.password;
     const code = body?.code;
+    const useOtterIdReauth = body?.useOtterIdReauth === true;
 
-    if (typeof password !== "string" || password.length === 0) {
+    if (!useOtterIdReauth && (typeof password !== "string" || password.length === 0)) {
       return NextResponse.json(
         { error: "Password is required" },
         { status: 400 }
@@ -33,6 +38,7 @@ export async function DELETE(request: NextRequest) {
       tx
         .select({
           passwordHash: users.passwordHash,
+          otterIdSub: users.otterIdSub,
           mfaEnabled: users.mfaEnabled,
           totpSecret: users.totpSecret,
         })
@@ -44,12 +50,50 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    const passwordValid = await verifyPassword(password, user.passwordHash);
-    if (!passwordValid) {
-      return NextResponse.json(
-        { error: "Incorrect password" },
-        { status: 401 }
+    if (useOtterIdReauth) {
+      if (user.passwordHash || !user.otterIdSub) {
+        return NextResponse.json(
+          { error: "Enter your password to confirm account deletion" },
+          { status: 400 }
+        );
+      }
+      const sessionId = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+      if (!sessionId || !UUID_REGEX.test(sessionId)) {
+        return NextResponse.json(
+          { error: "Confirm with Face ID or Google first" },
+          { status: 401 }
+        );
+      }
+      const [session] = await withUser(userId, (tx) =>
+        tx
+          .select({ reauthenticatedAt: sessions.reauthenticatedAt })
+          .from(sessions)
+          .where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId)))
       );
+      if (
+        !session?.reauthenticatedAt ||
+        Date.now() - new Date(session.reauthenticatedAt).getTime() >
+          OTTER_ID_REAUTH_MAX_AGE_MS
+      ) {
+        return NextResponse.json(
+          { error: "Confirm with Face ID or Google to continue" },
+          { status: 403 }
+        );
+      }
+    } else {
+      if (!user.passwordHash) {
+        return NextResponse.json(
+          { error: "Confirm with Face ID or Google to continue" },
+          { status: 400 }
+        );
+      }
+      const passwordValid = await verifyPassword(password, user.passwordHash);
+      if (!passwordValid) {
+        return NextResponse.json(
+          { error: "Incorrect password" },
+          { status: 401 }
+        );
+      }
     }
 
     if (user.mfaEnabled) {

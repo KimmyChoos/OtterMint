@@ -32,7 +32,8 @@ interface AgentTokenRecord {
 
 interface AgentTokenEventRecord {
   id: number;
-  tokenId: string;
+  tokenId: string | null;
+  oauthClientId?: string | null;
   toolName: string;
   outcome: "allowed" | "denied" | "error" | "rate_limited";
   requestId: string;
@@ -43,6 +44,8 @@ interface AgentTokensPayload {
   tokens: AgentTokenRecord[];
   events: AgentTokenEventRecord[];
   mfaEnabled: boolean;
+  hasPassword?: boolean;
+  otterIdLinked?: boolean;
   inHousehold: boolean;
   mcpEnabled: boolean;
   mcpWritesEnabled: boolean;
@@ -94,6 +97,7 @@ export default function AgentAccessSettingsPage() {
   );
   const [password, setPassword] = useState("");
   const [mfaCode, setMfaCode] = useState("");
+  const [reauthReady, setReauthReady] = useState(false);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -138,6 +142,12 @@ export default function AgentAccessSettingsPage() {
   }, []);
 
   useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("reauth") === "1"
+    ) {
+      setReauthReady(true);
+    }
     loadData(false);
   }, [loadData]);
 
@@ -204,8 +214,13 @@ export default function AgentAccessSettingsPage() {
       setFormError("Select at least one permission scope.");
       return;
     }
-    if (!password) {
-      setFormError("Enter your current password to confirm token creation.");
+    const passwordless = data?.hasPassword === false;
+    if (passwordless ? !reauthReady : !password) {
+      setFormError(
+        passwordless
+          ? "Confirm with Face ID or Google before creating a token."
+          : "Enter your current password to confirm token creation."
+      );
       return;
     }
     if (data?.mfaEnabled && !mfaCode.trim()) {
@@ -223,7 +238,7 @@ export default function AgentAccessSettingsPage() {
           expiresInDays,
           preset,
           scopes: selectedScopes,
-          password,
+          ...(passwordless ? { useOtterIdReauth: true } : { password }),
           ...(data?.mfaEnabled ? { code: mfaCode.trim() } : {}),
         }),
       });
@@ -241,6 +256,7 @@ export default function AgentAccessSettingsPage() {
       setLabel("");
       setPassword("");
       setMfaCode("");
+      setReauthReady(false);
       await loadData(false);
     } catch {
       setFormError("Could not create agent token. Please try again.");
@@ -560,23 +576,43 @@ export default function AgentAccessSettingsPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 border-t border-line-subtle pt-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="agent-token-password"
-                className="mb-1.5 block text-xs font-medium text-ink-secondary"
-              >
-                Confirm password
-              </label>
-              <input
-                id="agent-token-password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                placeholder="Your OtterMint password"
-                className="w-full rounded-control border border-line bg-surface-raised px-3 py-2 text-sm text-ink placeholder:text-ink-muted outline-none focus:border-accent"
-              />
-            </div>
+            {data?.hasPassword === false ? (
+              <div className="flex flex-col justify-center gap-2 rounded-control border border-line bg-surface-raised px-3 py-2 text-xs text-ink-secondary">
+                {reauthReady ? (
+                  <span className="text-[var(--accent-green)]">
+                    Identity confirmed for this token.
+                  </span>
+                ) : (
+                  <>
+                    <span>Confirm with Google or Face ID to issue a token.</span>
+                    <a
+                      href="/api/auth/otter-id/start?intent=reauth&redirect=%2Fsettings%2Fagent-access"
+                      className="font-medium text-accent hover:underline"
+                    >
+                      Confirm with Face ID or Google
+                    </a>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="agent-token-password"
+                  className="mb-1.5 block text-xs font-medium text-ink-secondary"
+                >
+                  Confirm password
+                </label>
+                <input
+                  id="agent-token-password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  placeholder="Your OtterMint password"
+                  className="w-full rounded-control border border-line bg-surface-raised px-3 py-2 text-sm text-ink placeholder:text-ink-muted outline-none focus:border-accent"
+                />
+              </div>
+            )}
 
             {data?.mfaEnabled && (
               <div>
@@ -735,7 +771,14 @@ export default function AgentAccessSettingsPage() {
           ) : (
             <ul className="divide-y divide-line-subtle rounded-control border border-line">
               {data.events.map((event) => {
-                const token = tokenById.get(event.tokenId);
+                const token = event.tokenId
+                  ? tokenById.get(event.tokenId)
+                  : undefined;
+                const actorLabel = token
+                  ? `${token.label} (${token.tokenPrefix}…)`
+                  : event.tokenId
+                    ? event.tokenId.slice(0, 8)
+                    : `Otter ID (${event.oauthClientId ?? "app"})`;
                 return (
                   <li
                     key={event.id}
@@ -756,9 +799,7 @@ export default function AgentAccessSettingsPage() {
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-ink-muted">
-                        <span>
-                          {token ? `${token.label} (${token.tokenPrefix}…)` : event.tokenId.slice(0, 8)}
-                        </span>
+                        <span>{actorLabel}</span>
                         <span className="font-mono break-all">
                           req {event.requestId.slice(0, 12)}
                         </span>

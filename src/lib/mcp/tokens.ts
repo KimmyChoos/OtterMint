@@ -4,6 +4,7 @@ import { TOTP } from "otpauth";
 import { sessions, users } from "@/lib/db/schema";
 import type { WithUserTx } from "@/lib/db/with-user";
 import { verifyPassword } from "@/lib/auth/password";
+import { OTTER_ID_REAUTH_MAX_AGE_MS } from "@/lib/auth/otter-id";
 import { decrypt } from "@/lib/crypto";
 import {
   formatLockoutMessage,
@@ -54,8 +55,10 @@ export type ReauthResult =
 
 /**
  * Re-authenticates the owning user before issuing a new agent token.
- * Requires the account password, and when MFA is enabled, requires a valid
- * 6-digit TOTP code enforced with the existing per-session MFA lockout.
+ * Password accounts confirm with their password; Google-only accounts
+ * (passwordHash === null) confirm via a fresh Otter ID prompt=login callback
+ * stamped on `sessions.reauthenticatedAt` within the last 5 minutes.
+ * When MFA is enabled, a valid 6-digit TOTP code is always required.
  */
 export async function verifyOwnerReauth(
   tx: WithUserTx,
@@ -64,28 +67,117 @@ export async function verifyOwnerReauth(
     password: unknown;
     code: unknown;
     sessionId: string | undefined;
+    useOtterIdReauth?: boolean;
   }
 ): Promise<ReauthResult> {
-  if (typeof input.password !== "string" || input.password.length === 0) {
+  const useOtterIdReauth = input.useOtterIdReauth === true;
+
+  if (
+    !useOtterIdReauth &&
+    (typeof input.password !== "string" || input.password.length === 0)
+  ) {
     return { ok: false, status: 400, error: "Password is required" };
   }
 
-  const [user] = await tx
-    .select({
-      passwordHash: users.passwordHash,
-      mfaEnabled: users.mfaEnabled,
-      totpSecret: users.totpSecret,
-    })
-    .from(users)
-    .where(eq(users.id, userId));
+  const userRows = useOtterIdReauth
+    ? await tx
+        .select({
+          passwordHash: users.passwordHash,
+          otterIdSub: users.otterIdSub,
+          mfaEnabled: users.mfaEnabled,
+          totpSecret: users.totpSecret,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+    : await tx
+        .select({
+          passwordHash: users.passwordHash,
+          mfaEnabled: users.mfaEnabled,
+          totpSecret: users.totpSecret,
+        })
+        .from(users)
+        .where(eq(users.id, userId));
+
+  const user = userRows[0] as
+    | {
+        passwordHash: string | null;
+        otterIdSub?: string | null;
+        mfaEnabled: boolean;
+        totpSecret: string | null;
+      }
+    | undefined;
 
   if (!user) {
     return { ok: false, status: 404, error: "User not found" };
   }
 
-  const passwordValid = await verifyPassword(input.password, user.passwordHash);
-  if (!passwordValid) {
-    return { ok: false, status: 401, error: "Incorrect password" };
+  let preloadedSession:
+    | {
+        id: string;
+        userId: string;
+        reauthenticatedAt?: Date | null;
+        mfaFailedAttempts: number;
+        mfaLockedUntil: Date | null;
+      }
+    | undefined;
+
+  if (useOtterIdReauth) {
+    const otterIdSub = (user as { otterIdSub?: string | null }).otterIdSub;
+    if (user.passwordHash || !otterIdSub) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Enter your password to confirm token creation",
+      };
+    }
+    if (!input.sessionId || !isValidUuid(input.sessionId)) {
+      return { ok: false, status: 400, error: "Invalid session" };
+    }
+    const [session] = await tx
+      .select({
+        id: sessions.id,
+        userId: sessions.userId,
+        reauthenticatedAt: sessions.reauthenticatedAt,
+        mfaFailedAttempts: sessions.mfaFailedAttempts,
+        mfaLockedUntil: sessions.mfaLockedUntil,
+      })
+      .from(sessions)
+      .where(eq(sessions.id, input.sessionId));
+
+    if (!session || session.userId !== userId) {
+      return { ok: false, status: 400, error: "Invalid session" };
+    }
+    if (
+      !session.reauthenticatedAt ||
+      Date.now() - new Date(session.reauthenticatedAt).getTime() >
+        OTTER_ID_REAUTH_MAX_AGE_MS
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        error: "Confirm with Face ID or Google to continue",
+      };
+    }
+    await tx
+      .update(sessions)
+      .set({ reauthenticatedAt: null })
+      .where(eq(sessions.id, input.sessionId));
+    preloadedSession = session;
+  } else {
+    if (!user.passwordHash) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Confirm with Face ID or Google to continue",
+      };
+    }
+    const passwordValid = await verifyPassword(
+      input.password as string,
+      user.passwordHash
+    );
+    if (!passwordValid) {
+      return { ok: false, status: 401, error: "Incorrect password" };
+    }
   }
 
   if (!user.mfaEnabled) {
@@ -96,15 +188,19 @@ export async function verifyOwnerReauth(
     return { ok: false, status: 400, error: "Invalid session" };
   }
 
-  const [session] = await tx
-    .select({
-      id: sessions.id,
-      userId: sessions.userId,
-      mfaFailedAttempts: sessions.mfaFailedAttempts,
-      mfaLockedUntil: sessions.mfaLockedUntil,
-    })
-    .from(sessions)
-    .where(eq(sessions.id, input.sessionId));
+  const session =
+    preloadedSession ??
+    (
+      await tx
+        .select({
+          id: sessions.id,
+          userId: sessions.userId,
+          mfaFailedAttempts: sessions.mfaFailedAttempts,
+          mfaLockedUntil: sessions.mfaLockedUntil,
+        })
+        .from(sessions)
+        .where(eq(sessions.id, input.sessionId))
+    )[0];
 
   if (!session || session.userId !== userId) {
     return { ok: false, status: 400, error: "Invalid session" };
