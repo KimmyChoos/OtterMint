@@ -4,6 +4,7 @@ import type { WithUserTx } from "@/lib/db/with-user";
 import { applyCategoryRules } from "@/lib/category-rules";
 import { applyUserCategories, type CategoryMemory } from "@/lib/category-memory";
 import { enrichDescriptors } from "@/lib/descriptor-enrichment";
+import { isExcludedTransaction } from "@/lib/transaction-filter";
 
 export interface ClassifiedTransactionRow {
   id: number;
@@ -57,7 +58,7 @@ export async function loadClassifiedTransactions(
   userId: string,
   since: string
 ): Promise<{ rows: ClassifiedTransactionRow[]; memories: StoredCategoryMemory[] }> {
-  const stored = await tx
+  const rawStored = await tx
     .select({
       id: transactions.id,
       amount: transactions.amount,
@@ -79,6 +80,9 @@ export async function loadClassifiedTransactions(
     .where(
       and(eq(plaidItems.userId, userId), gte(transactions.date, since))
     );
+  const stored = rawStored.filter(
+    (row) => !isExcludedTransaction({ name: row.name, merchant_name: row.merchantName })
+  );
   const memories = await selectCategoryMemories(tx, userId);
   const processed = enrichDescriptors(stored).map(applyCategoryRules);
   const rows = applyUserCategories(stored, processed, memories).map((row, i) => ({

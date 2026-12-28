@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { logServerError } from "@/lib/logging";
 import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
 import { withUser } from "@/lib/db/with-user";
-import { buildUserNetWorthHistory } from "@/lib/net-worth-history-server";
+import { getUserNetWorthHistory } from "@/lib/services/net-worth";
 
 export type { NetWorthSnapshotRow } from "@/lib/net-worth-history";
 
@@ -13,12 +13,8 @@ export async function GET(request: NextRequest) {
     const parsedDays = parseInt(searchParams.get("days") ?? "90", 10);
     const days = Number.isNaN(parsedDays) || parsedDays < 1 ? 90 : Math.min(parsedDays, 3650);
 
-    const sinceDate = new Date();
-    sinceDate.setDate(sinceDate.getDate() - days);
-    const sinceDateStr = sinceDate.toISOString().split("T")[0];
-
     const history = await withUser(userId, (tx) =>
-      buildUserNetWorthHistory(userId, sinceDateStr, tx)
+      getUserNetWorthHistory(tx, userId, days)
     );
 
     return NextResponse.json(history);

@@ -58,8 +58,9 @@ This policy applies to all systems, data, and processes involved in the operatio
 - Group/household features use role-based access (owner, member)
 - Share links provide scoped, read-only access with configurable data visibility (net worth, balances, transactions)
 - Share links can be revoked at any time and support optional expiration dates
-- Row-level security (RLS) is enabled on all public-schema application tables, but no policies exist yet and the application connects as the database owner, so RLS is **not currently enforced**. Tenant isolation is presently enforced at the application layer via `userId`-scoped queries. Enforced RLS as a defense-in-depth layer is tracked in `docs/exec_plans/tenant-isolation-rls.md`.
-- Supabase `anon` and `authenticated` roles do not have direct privileges on application tables or sequences
+- Row-level security (RLS) policies, the non-superuser `app_user` (`NOBYPASSRLS`) role, and narrow `SECURITY DEFINER` pre-auth helpers are defined in journaled migrations `0008` through `0017` and verified against disposable Postgres 17 in `src/__tests__/rls-isolation.test.ts`. Live production deployment uses NAS-hosted Postgres 17 (`docs/DEPLOYMENT.md`), and the live runtime role and applied policies must be confirmed on the host before enabling `/api/mcp`. Application-layer `userId` filtering remains mandatory on all personal queries because household group-read policies intentionally permit cross-member reads on shared financial tables.
+- Scoped agent access (`/api/mcp`, disabled by default behind `MCP_ENABLED` and `MCP_WRITES_ENABLED`) uses individually revocable bearer-only `omt_` Personal Access Tokens (SHA-256 digest stored, shown once at issuance, fixed 7/30/90-day expiry, password + MFA confirmation on creation, metadata-only activity log with no credentials, arguments, or financial payloads). Human share links remain separate and read-only.
+- `PUBLIC` (and `anon` / `authenticated` roles where present) do not have direct privileges on application tables, sequences, or `resolve_agent_token(text)`
 
 ### 4.4 Infrastructure Access
 - Database access requires SSL/TLS connections (`sslmode=require`)

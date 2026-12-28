@@ -77,6 +77,13 @@ export function AvatarMenu({ displayName }: AvatarMenuProps) {
             Share Links
           </Link>
           <Link
+            href="/settings/agent-access"
+            className="block px-3 py-2 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)]"
+            onClick={() => setOpen(false)}
+          >
+            Agent Access
+          </Link>
+          <Link
             href="/settings/categories"
             className="block px-3 py-2 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)]"
             onClick={() => setOpen(false)}

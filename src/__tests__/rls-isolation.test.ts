@@ -188,6 +188,24 @@ describe.skipIf(!APP_URL)("RLS full isolation", () => {
     await adminSql`insert into sessions (user_id, expires_at)
       values (${userB}, now() + interval '1 day')`;
 
+    // agent tokens, metadata-only events, and mutation receipts
+    const [tokA] = await adminSql<{ id: string }[]>`
+      insert into agent_tokens (user_id, label, token_hash, token_prefix, scopes, expires_at)
+      values (${userA}, 'A token', ${"hash-a-" + SUFFIX}, 'omt_aaaa1111', ARRAY['net_worth:read'], now() + interval '30 days')
+      returning id`;
+    const [tokB] = await adminSql<{ id: string }[]>`
+      insert into agent_tokens (user_id, label, token_hash, token_prefix, scopes, expires_at)
+      values (${userB}, 'B token', ${"hash-b-" + SUFFIX}, 'omt_bbbb2222', ARRAY['net_worth:read'], now() + interval '30 days')
+      returning id`;
+    await adminSql`insert into agent_token_events (user_id, token_id, tool_name, outcome, request_id)
+      values (${userA}, ${tokA.id}, 'get_net_worth', 'allowed', ${"req-a-" + SUFFIX})`;
+    await adminSql`insert into agent_token_events (user_id, token_id, tool_name, outcome, request_id)
+      values (${userB}, ${tokB.id}, 'get_net_worth', 'allowed', ${"req-b-" + SUFFIX})`;
+    await adminSql`insert into agent_mutation_receipts (user_id, token_id, tool_name, idempotency_key, request_hash, response_payload)
+      values (${userA}, ${tokA.id}, 'create_manual_account', ${"key-a-" + SUFFIX}, 'reqhash-a', ${adminSql.json({ ok: true })})`;
+    await adminSql`insert into agent_mutation_receipts (user_id, token_id, tool_name, idempotency_key, request_hash, response_payload)
+      values (${userB}, ${tokB.id}, 'create_manual_account', ${"key-b-" + SUFFIX}, 'reqhash-b', ${adminSql.json({ ok: true })})`;
+
     // group with A (owner) + B (member); C is not in it.
     const [g] = await adminSql<{ id: string }[]>`
       insert into groups (name, created_by) values ('Household', ${userA})
@@ -231,6 +249,9 @@ describe.skipIf(!APP_URL)("RLS full isolation", () => {
     "category_memories",
     "fire_plans",
     "sessions",
+    "agent_tokens",
+    "agent_token_events",
+    "agent_mutation_receipts",
   ] as const;
 
   // Tables with NO group-read policy: A must see ONLY A's rows.
@@ -246,6 +267,9 @@ describe.skipIf(!APP_URL)("RLS full isolation", () => {
     "category_memories",
     "fire_plans",
     "sessions",
+    "agent_tokens",
+    "agent_token_events",
+    "agent_mutation_receipts",
   ] as const;
 
   for (const table of strictlyPrivateTables) {
@@ -558,5 +582,181 @@ describe.skipIf(!APP_URL)("RLS full isolation", () => {
     expect(left).toHaveLength(0);
 
     await adminSql`delete from users where id = ${userD}`;
+  });
+
+  // ────────────────────────────────────────────────────────────────────────
+  // Agent tokens: owner-only forced RLS, resolve_agent_token, privileges,
+  // membership loss, and cascade deletion.
+  // ────────────────────────────────────────────────────────────────────────
+  it("agent_tokens: WITH CHECK rejects inserting or reading another household member's token", async () => {
+    await expect(
+      asUser(userA, (tx) =>
+        tx`insert into agent_tokens (user_id, label, token_hash, token_prefix, scopes, expires_at)
+           values (${userB}, 'sneaky', ${"sneaky-hash-" + SUFFIX}, 'omt_sneak123', ARRAY['net_worth:read'], now() + interval '7 days')`
+      )
+    ).rejects.toThrow(/row-level security/);
+
+    const seenByB = await asUser(userB, (tx) =>
+      tx`select id from agent_tokens where user_id = ${userA}`
+    );
+    expect(seenByB).toHaveLength(0);
+  });
+
+  it("agent_tokens: explicit owner filter keeps personal accounts isolated even though group-read policy exists", async () => {
+    // RLS alone exposes fellow member B's account row to A via accounts_group_read.
+    const rlsVisible = await asUser(userA, (tx) =>
+      tx`select user_id from accounts where user_id in (${userA}, ${userB})`
+    );
+    expect(rlsVisible.map((r) => r.user_id)).toContain(userB);
+
+    // Explicit user_id filter (used by all personal MCP services) returns only A.
+    const explicitOnly = await asUser(userA, (tx) =>
+      tx`select user_id from accounts where user_id = ${userA}`
+    );
+    expect(explicitOnly.length).toBeGreaterThan(0);
+    for (const r of explicitOnly) expect(r.user_id).toBe(userA);
+  });
+
+  it("resolve_agent_token: resolves active token, stamps last_used_at, and denies unknown/expired/revoked", async () => {
+    const validHash = `resolve-valid-${SUFFIX}`;
+    const expiredHash = `resolve-expired-${SUFFIX}`;
+    const revokedHash = `resolve-revoked-${SUFFIX}`;
+
+    await adminSql`insert into agent_tokens (user_id, label, token_hash, token_prefix, scopes, expires_at)
+      values (${userA}, 'valid', ${validHash}, 'omt_valid111', ARRAY['net_worth:read', 'household:read'], now() + interval '7 days')`;
+    await adminSql`insert into agent_tokens (user_id, label, token_hash, token_prefix, scopes, created_at, expires_at)
+      values (${userA}, 'expired', ${expiredHash}, 'omt_expir111', ARRAY['net_worth:read'], now() - interval '2 days', now() - interval '1 day')`;
+    await adminSql`insert into agent_tokens (user_id, label, token_hash, token_prefix, scopes, expires_at, revoked_at)
+      values (${userA}, 'revoked', ${revokedHash}, 'omt_revok111', ARRAY['net_worth:read'], now() + interval '7 days', now())`;
+
+    const resolved = await asNobody((tx) =>
+      tx`select * from resolve_agent_token(${validHash})`
+    );
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0].user_id).toBe(userA);
+    expect(resolved[0].scopes).toEqual(["net_worth:read", "household:read"]);
+
+    const [stamped] = await adminSql<{ last_used_at: Date | null }[]>`
+      select last_used_at from agent_tokens where token_hash = ${validHash}`;
+    expect(stamped.last_used_at).not.toBeNull();
+
+    expect(
+      await asNobody((tx) => tx`select * from resolve_agent_token(${expiredHash})`)
+    ).toHaveLength(0);
+    expect(
+      await asNobody((tx) => tx`select * from resolve_agent_token(${revokedHash})`)
+    ).toHaveLength(0);
+    expect(
+      await asNobody((tx) => tx`select * from resolve_agent_token(${"nope-" + SUFFIX})`)
+    ).toHaveLength(0);
+  });
+
+  it("agent_tokens: enforces CHECK constraints and app_user non-superuser/nobypassrls privileges", async () => {
+    const [role] = await adminSql<{ rolsuper: boolean; rolbypassrls: boolean }[]>`
+      select rolsuper, rolbypassrls from pg_roles where rolname = 'app_user'`;
+    expect(role.rolsuper).toBe(false);
+    expect(role.rolbypassrls).toBe(false);
+
+    // Check empty scopes rejected
+    await expect(
+      adminSql`insert into agent_tokens (user_id, label, token_hash, token_prefix, scopes, expires_at)
+        values (${userA}, 'empty', ${"empty-" + SUFFIX}, 'omt_empty111', ARRAY[]::text[], now() + interval '7 days')`
+    ).rejects.toThrow();
+
+    // Check invalid event outcome rejected
+    const [tok] = await adminSql<{ id: string }[]>`
+      select id from agent_tokens where user_id = ${userA} limit 1`;
+    await expect(
+      adminSql`insert into agent_token_events (user_id, token_id, tool_name, outcome, request_id)
+        values (${userA}, ${tok.id}, 'get_net_worth', 'bogus', 'req-bogus')`
+    ).rejects.toThrow();
+
+    // Check public/anon/authenticated have no privileges on agent tables or resolver
+    const [pubAccess] = await adminSql<{ can_select: boolean }[]>`
+      select has_table_privilege('public', 'agent_tokens', 'SELECT') as can_select`;
+    expect(pubAccess.can_select).toBe(false);
+    const [pubExec] = await adminSql<{ can_exec: boolean }[]>`
+      select has_function_privilege('public', 'resolve_agent_token(text)', 'EXECUTE') as can_exec`;
+    expect(pubExec.can_exec).toBe(false);
+
+    const optionalRoles = await adminSql<{ rolname: string }[]>`
+      select rolname from pg_roles where rolname in ('anon', 'authenticated')`;
+    for (const r of optionalRoles) {
+      const [tbl] = await adminSql<{ can_select: boolean }[]>`
+        select has_table_privilege(${r.rolname}, 'agent_tokens', 'SELECT') as can_select`;
+      expect(tbl.can_select).toBe(false);
+      const [fn] = await adminSql<{ can_exec: boolean }[]>`
+        select has_function_privilege(${r.rolname}, 'resolve_agent_token(text)', 'EXECUTE') as can_exec`;
+      expect(fn.can_exec).toBe(false);
+    }
+  });
+
+  it("household membership loss immediately revokes access to fellow member rows and group snapshots", async () => {
+    const [tempUser] = await adminSql<{ id: string }[]>`
+      insert into users (email, password_hash, display_name)
+      values (${"rls-temp-" + SUFFIX + "@example.com"}, 'x', 'Temp') returning id`;
+    const tempId = tempUser.id;
+    await adminSql`insert into group_members (group_id, user_id, role)
+      values (${groupId}, ${tempId}, 'member')`;
+    await adminSql`insert into agent_tokens (user_id, label, token_hash, token_prefix, scopes, expires_at)
+      values (${tempId}, 'temp', ${"temp-hash-" + SUFFIX}, 'omt_temp1111', ARRAY['household:read'], now() + interval '7 days')`;
+
+    // While member: can see group snapshots and A's account
+    const beforeSnaps = await asUser(tempId, (tx) =>
+      tx`select id from group_net_worth_snapshots where group_id = ${groupId}`
+    );
+    expect(beforeSnaps.length).toBeGreaterThan(0);
+
+    // Remove from group -> immediate loss of access
+    await adminSql`delete from group_members where group_id = ${groupId} and user_id = ${tempId}`;
+    const afterSnaps = await asUser(tempId, (tx) =>
+      tx`select id from group_net_worth_snapshots where group_id = ${groupId}`
+    );
+    expect(afterSnaps).toHaveLength(0);
+    const afterAccounts = await asUser(tempId, (tx) =>
+      tx`select user_id from accounts where user_id = ${userA}`
+    );
+    expect(afterAccounts).toHaveLength(0);
+
+    // Cascade delete removes user's agent_tokens
+    await adminSql`delete from users where id = ${tempId}`;
+    const remainingTokens = await adminSql`
+      select id from agent_tokens where user_id = ${tempId}`;
+    expect(remainingTokens).toHaveLength(0);
+  });
+
+  it("agent_mutation_receipts: supports advisory-locked idempotent replay and conflict detection as app_user", async () => {
+    const [tok] = await adminSql<{ id: string }[]>`
+      select id from agent_tokens where user_id = ${userA} limit 1`;
+    const idemKey = `idem-lock-${SUFFIX}`;
+    const lockKey = `${userA}:create_manual_account:${idemKey}`;
+
+    const runAttempt = (requestHash: string) =>
+      asUser(userA, async (tx) => {
+        await tx`select pg_advisory_xact_lock(hashtext(${lockKey}))`;
+        const existing = await tx<{ request_hash: string; response_payload: Record<string, unknown> }[]>`
+          select request_hash, response_payload from agent_mutation_receipts
+          where user_id = ${userA} and tool_name = 'create_manual_account' and idempotency_key = ${idemKey}
+          limit 1`;
+        if (existing.length > 0) {
+          return existing[0].request_hash === requestHash
+            ? { status: "replayed" as const }
+            : { status: "conflict" as const };
+        }
+        await tx`insert into agent_mutation_receipts
+            (user_id, token_id, tool_name, idempotency_key, request_hash, response_payload)
+          values (${userA}, ${tok.id}, 'create_manual_account', ${idemKey}, ${requestHash}, ${tx.json({ id: 1 })})`;
+        return { status: "executed" as const };
+      });
+
+    const [r1, r2] = await Promise.all([runAttempt("hash-1"), runAttempt("hash-1")]);
+    expect([r1.status, r2.status].sort()).toEqual(["executed", "replayed"]);
+    expect((await runAttempt("hash-2")).status).toBe("conflict");
+
+    // Fellow member B cannot see A's receipt
+    const seenByB = await asUser(userB, (tx) =>
+      tx`select id from agent_mutation_receipts where idempotency_key = ${idemKey}`
+    );
+    expect(seenByB).toHaveLength(0);
   });
 });

@@ -542,3 +542,80 @@ export const firePlans = pgTable("fire_plans", {
     .notNull()
     .defaultNow(),
 });
+
+// ─── Agent Access (MCP PATs) ─────────────────────────────────────────────────
+
+export const agentTokens = pgTable(
+  "agent_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    tokenPrefix: text("token_prefix").notNull(),
+    scopes: text("scopes").array().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [index("idx_agent_tokens_user_id").on(t.userId)]
+);
+
+// Metadata-only activity log for MCP tool invocations: never stores tokens,
+// arguments, or financial payloads.
+export const agentTokenEvents = pgTable(
+  "agent_token_events",
+  {
+    id: serial("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenId: uuid("token_id")
+      .notNull()
+      .references(() => agentTokens.id, { onDelete: "cascade" }),
+    toolName: text("tool_name").notNull(),
+    outcome: text("outcome").notNull(),
+    requestId: text("request_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("idx_agent_token_events_user_created").on(t.userId, t.createdAt),
+    index("idx_agent_token_events_token_created").on(t.tokenId, t.createdAt),
+  ]
+);
+
+// Idempotency receipts for retry-safe agent mutations.
+export const agentMutationReceipts = pgTable(
+  "agent_mutation_receipts",
+  {
+    id: serial("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenId: uuid("token_id")
+      .notNull()
+      .references(() => agentTokens.id, { onDelete: "cascade" }),
+    toolName: text("tool_name").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    requestHash: text("request_hash").notNull(),
+    responsePayload: jsonb("response_payload").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique("agent_mutation_receipts_user_tool_key_unique").on(
+      t.userId,
+      t.toolName,
+      t.idempotencyKey
+    ),
+    index("idx_agent_mutation_receipts_token_id").on(t.tokenId),
+  ]
+);
