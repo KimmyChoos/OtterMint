@@ -76,11 +76,10 @@ export async function GET(request: NextRequest) {
   authorizeUrl.searchParams.set("code_challenge", codeChallenge);
   authorizeUrl.searchParams.set("code_challenge_method", "S256");
 
-  const method = searchParams.get("method");
-  if (method === "google" || method === "passkey") {
-    authorizeUrl.searchParams.set("method", method);
-  }
-  if (intent === "reauth") {
+  const silent = intent === "login" && searchParams.get("prompt") === "none";
+  if (silent) {
+    authorizeUrl.searchParams.set("prompt", "none");
+  } else if (intent === "reauth") {
     authorizeUrl.searchParams.set("prompt", "login");
   }
 
@@ -90,6 +89,7 @@ export async function GET(request: NextRequest) {
     codeVerifier,
     intent,
     redirect,
+    ...(silent ? { silent: true } : {}),
     userId,
     sessionId,
     exp: Date.now() + OTTER_ID_STATE_TTL_MS,

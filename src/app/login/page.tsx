@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState, FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { runPlatformPasskeyAuthentication } from "@/lib/auth/webauthn-client";
 
 const ERROR_MESSAGES: Record<string, string> = {
   not_authorized:
@@ -37,8 +38,11 @@ function LoginForm() {
   const linkMode = searchParams.get("link") === "otter-id";
   const linkEmail = searchParams.get("email") || "";
   const urlError = searchParams.get("error");
+  const ssoNone = searchParams.get("sso") === "none";
+  const loggedOut = searchParams.get("logged_out") === "1";
 
   const [otterIdEnabled, setOtterIdEnabled] = useState(false);
+  const [passkeyLoading, setPasskeyLoading] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [linkPassword, setLinkPassword] = useState("");
@@ -54,13 +58,69 @@ function LoginForm() {
     fetch("/api/auth/otter-id/config", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : { enabled: false }))
       .then((data: { enabled?: boolean }) => {
-        if (active) setOtterIdEnabled(Boolean(data.enabled));
+        if (!active) return;
+        const enabled = Boolean(data.enabled);
+        setOtterIdEnabled(enabled);
+        if (!enabled || linkMode || urlError || ssoNone || loggedOut) return;
+        try {
+          if (sessionStorage.getItem("ottermint_sso_checked") === "1") return;
+          sessionStorage.setItem("ottermint_sso_checked", "1");
+        } catch {
+          return;
+        }
+        window.location.replace(
+          `/api/auth/otter-id/start?intent=login&prompt=none&redirect=${encodeURIComponent(redirect)}`
+        );
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, []);
+  }, [linkMode, loggedOut, redirect, ssoNone, urlError]);
+
+  async function handleFaceIdSignIn() {
+    setError("");
+    setPasskeyLoading(true);
+    try {
+      const result = await runPlatformPasskeyAuthentication({
+        intent: "login",
+        redirect,
+      });
+      if (result.linkRequired) {
+        const params = new URLSearchParams({
+          link: "otter-id",
+          email: result.email || "",
+          redirect: safeRedirectPath(result.redirect || redirect),
+        });
+        router.push(`/login?${params.toString()}`);
+        return;
+      }
+      if (result.mfaRequired) {
+        const params = new URLSearchParams();
+        const target = safeRedirectPath(result.redirect || redirect);
+        if (target !== "/") params.set("redirect", target);
+        const q = params.toString();
+        router.push(q ? `/auth/mfa-verify?${q}` : "/auth/mfa-verify");
+        return;
+      }
+      try {
+        sessionStorage.setItem("ottermint_faceid_unlocked", "1");
+      } catch {
+        // Ignore storage errors.
+      }
+      router.push(safeRedirectPath(result.redirect || redirect));
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === "NotAllowedError"
+          ? "Face ID was cancelled. Try again or continue with Google."
+          : err instanceof Error
+            ? err.message
+            : "Could not sign in with Face ID.";
+      setError(msg);
+    } finally {
+      setPasskeyLoading(false);
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -130,8 +190,7 @@ function LoginForm() {
     }
   }
 
-  const googleHref = `/api/auth/otter-id/start?intent=login&method=google&redirect=${encodeURIComponent(redirect)}`;
-  const passkeyHref = `/api/auth/otter-id/start?intent=login&method=passkey&redirect=${encodeURIComponent(redirect)}`;
+  const googleHref = `/api/auth/otter-id/start?intent=login&redirect=${encodeURIComponent(redirect)}`;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg-primary)] px-4">
@@ -249,12 +308,14 @@ function LoginForm() {
                   >
                     Continue with Google
                   </a>
-                  <a
-                    href={passkeyHref}
-                    className="flex min-h-10 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                  <button
+                    type="button"
+                    onClick={handleFaceIdSignIn}
+                    disabled={passkeyLoading}
+                    className="flex min-h-10 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
                   >
-                    Sign in with Face ID / Passkey
-                  </a>
+                    {passkeyLoading ? "Checking Face ID..." : "Sign in with Face ID"}
+                  </button>
                   <div className="flex items-center gap-3 pt-2 text-[11px] text-[var(--text-muted)]">
                     <span className="h-px flex-1 bg-[var(--border)]" />
                     <span>or sign in with password</span>

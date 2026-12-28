@@ -35,7 +35,15 @@ export function AvatarMenu({ displayName }: AvatarMenuProps) {
 
   async function handleSignOut() {
     await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
+    try {
+      localStorage.removeItem("ottermint_faceid_lock");
+      sessionStorage.removeItem("ottermint_sso_checked");
+      sessionStorage.removeItem("ottermint_faceid_unlocked");
+      window.dispatchEvent(new Event("ottermint:faceid-lock-changed"));
+    } catch {
+      // Ignore storage errors.
+    }
+    router.push("/login?logged_out=1");
   }
 
   return (

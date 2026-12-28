@@ -189,34 +189,46 @@ beforeEach(() => {
 });
 
 describe("Otter ID browser OIDC flows", () => {
-  it("reports enabled config and builds start redirects for google and passkey", async () => {
+  it("reports enabled config and builds start redirects for google and silent SSO", async () => {
     const cfg = await (await configGet()).json();
     expect(cfg).toEqual({
       enabled: true,
-      accountUrl: `${mockOtterIdBase}/account`,
     });
 
     const googleRes = await startGet(
       new NextRequest(
-        "http://localhost:3000/api/auth/otter-id/start?intent=login&method=google&redirect=/settings/profile"
+        "http://localhost:3000/api/auth/otter-id/start?intent=login&redirect=/settings/profile"
       )
     );
     expect(googleRes.status).toBe(302);
     const googleUrl = new URL(googleRes.headers.get("location")!);
-    expect(googleUrl.searchParams.get("method")).toBe("google");
+    expect(googleUrl.searchParams.get("method")).toBeNull();
+    expect(googleUrl.searchParams.get("prompt")).toBeNull();
     expect(googleUrl.searchParams.get("code_challenge_method")).toBe("S256");
     expect(googleUrl.searchParams.get("redirect_uri")).toBe(
       "http://localhost:3000/api/auth/otter-id/callback"
     );
     expect(googleRes.cookies.get(OTTER_ID_OAUTH_COOKIE)?.value).toBeTruthy();
 
-    const pkRes = await startGet(
+    const silentRes = await startGet(
       new NextRequest(
-        "http://localhost:3000/api/auth/otter-id/start?intent=login&method=passkey"
+        "http://localhost:3000/api/auth/otter-id/start?intent=login&prompt=none"
       )
     );
-    expect(new URL(pkRes.headers.get("location")!).searchParams.get("method")).toBe(
-      "passkey"
+    expect(new URL(silentRes.headers.get("location")!).searchParams.get("prompt")).toBe(
+      "none"
+    );
+
+    const silentCookie = silentRes.cookies.get(OTTER_ID_OAUTH_COOKIE)?.value;
+    const silentCb = await callbackGet(
+      new NextRequest(
+        "http://localhost:3000/api/auth/otter-id/callback?error=login_required",
+        { headers: { cookie: cookieHeader({ [OTTER_ID_OAUTH_COOKIE]: silentCookie ?? "" }) } }
+      )
+    );
+    expect(silentCb.status).toBe(302);
+    expect(silentCb.headers.get("location")).toBe(
+      "http://localhost:3000/login?sso=none"
     );
   });
 

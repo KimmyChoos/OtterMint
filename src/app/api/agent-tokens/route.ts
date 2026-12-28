@@ -10,7 +10,7 @@ import {
   users,
 } from "@/lib/db/schema";
 import { isMcpEnabled, isMcpWritesEnabled } from "@/lib/mcp/config";
-import { getOtterIdAccountUrl, isOtterIdEnabled } from "@/lib/auth/otter-id";
+import { isOtterIdEnabled } from "@/lib/auth/otter-id";
 import {
   expandPresetScopes,
   inferPresetFromScopes,
@@ -115,7 +115,6 @@ export async function GET() {
         mcpEnabled: isMcpEnabled(),
         mcpWritesEnabled: isMcpWritesEnabled(),
         otterIdEnabled: isOtterIdEnabled(),
-        otterIdAccountUrl: getOtterIdAccountUrl(),
       },
       { headers: NO_STORE_HEADERS }
     );

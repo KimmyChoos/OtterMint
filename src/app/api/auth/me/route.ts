@@ -4,7 +4,7 @@ import { users } from "@/lib/db/schema";
 import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
 import { eq } from "drizzle-orm";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
-import { getOtterIdAccountUrl, isOtterIdEnabled } from "@/lib/auth/otter-id";
+import { isOtterIdEnabled } from "@/lib/auth/otter-id";
 import { FIELD_LIMITS, validateBoundedString } from "@/lib/validate-request";
 import { withUser } from "@/lib/db/with-user";
 
@@ -41,7 +41,6 @@ export async function GET() {
         otterIdLinked: Boolean(user.otterIdSub),
       },
       otterIdEnabled: isOtterIdEnabled(),
-      otterIdAccountUrl: getOtterIdAccountUrl(),
     });
   } catch (error) {
     if (isAuthError(error)) {

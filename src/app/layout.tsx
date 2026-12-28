@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { JetBrains_Mono, DM_Sans, Instrument_Serif } from "next/font/google";
+import { AppLockGate } from "@/components/auth/AppLockGate";
 import "./globals.css";
 
 const dmSans = DM_Sans({
@@ -36,7 +37,7 @@ export default function RootLayout({
       <body
         className={`${dmSans.variable} ${jetbrainsMono.variable} ${instrumentSerif.variable} antialiased`}
       >
-        {children}
+        <AppLockGate>{children}</AppLockGate>
       </body>
     </html>
   );
