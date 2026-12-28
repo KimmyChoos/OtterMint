@@ -3,11 +3,12 @@ import { eq } from "drizzle-orm";
 import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
 import { withUser } from "@/lib/db/with-user";
 import { users } from "@/lib/db/schema";
-import { isOtterIdEnabled, setOtterIdGrant } from "@/lib/auth/otter-id";
+import { getOtterIdConfig, isOtterIdEnabled, setOtterIdGrant } from "@/lib/auth/otter-id";
 import { logServerError } from "@/lib/logging";
 
 export async function POST(request: NextRequest) {
-  if (!isOtterIdEnabled()) {
+  const config = getOtterIdConfig();
+  if (!config || !isOtterIdEnabled()) {
     return NextResponse.json(
       { error: "Otter ID is not configured" },
       { status: 404 }
@@ -43,6 +44,7 @@ export async function POST(request: NextRequest) {
     const ok = await setOtterIdGrant({
       sub: user.otterIdSub,
       clientId,
+      resource: config.mcpResourceUrl,
       enabled: body.enabled,
     });
     if (!ok) {

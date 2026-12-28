@@ -46,7 +46,24 @@ export async function GET() {
       );
     }
 
-    const apps = rawApps.filter((app) => app.clientId !== config.clientId);
+    const apps = rawApps
+      .filter(
+        (app) =>
+          app.clientId !== config.clientId &&
+          app.resources.some((r) => r.identifier === config.mcpResourceUrl)
+      )
+      .map((app) => {
+        const matched = app.resources.filter(
+          (r) => r.identifier === config.mcpResourceUrl
+        );
+        const resourceEnabled = matched[0]?.enabled;
+        return {
+          ...app,
+          resources: matched,
+          enabled:
+            typeof resourceEnabled === "boolean" ? resourceEnabled : app.enabled,
+        };
+      });
     return NextResponse.json(
       { linked: true, passkeys, apps },
       { headers: { "Cache-Control": "no-store, max-age=0" } }

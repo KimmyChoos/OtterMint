@@ -56,7 +56,7 @@ export interface OtterIdPasskeySummary {
 export interface OtterIdConnectedAppSummary {
   clientId: string;
   name: string;
-  resources: { identifier: string; name: string }[];
+  resources: { identifier: string; name: string; enabled?: boolean }[];
   scopes: string[];
   enabled: boolean;
 }
@@ -452,7 +452,7 @@ export async function verifyOtterIdMcpAccessToken(
         "content-type": "application/json",
         authorization: basicAuthHeader(config.clientId, config.clientSecret),
       },
-      body: JSON.stringify({ sub, clientId, jti, iat }),
+      body: JSON.stringify({ sub, clientId, resource: config.mcpResourceUrl, jti, iat }),
       signal: AbortSignal.timeout(3000),
       cache: "no-store",
     });
@@ -661,6 +661,7 @@ export async function listOtterIdGrants(
 export async function setOtterIdGrant(input: {
   sub: string;
   clientId: string;
+  resource?: string;
   enabled: boolean;
 }): Promise<boolean> {
   const config = getOtterIdConfig();
@@ -676,6 +677,7 @@ export async function setOtterIdGrant(input: {
         },
         body: JSON.stringify({
           clientId: input.clientId,
+          ...(input.resource ? { resource: input.resource } : {}),
           enabled: input.enabled,
         }),
         signal: AbortSignal.timeout(3000),
