@@ -41,7 +41,7 @@ autobot on the same host.
 
 ```
 /mnt/user/appdata/autobot/ottermint/
-├── repo/                     # git checkout, origin https://github.com/justinchoo93/OtterMint.git (branch main)
+├── repo/                     # git checkout, OtterMint main (check with git remote get-url origin)
 │                             #   -> the compose build context (built in place; keep it clean & fast-forward-only)
 ├── deploy/
 │   ├── docker-compose.yml    # the REAL deploy config (differs from the repo-root template — see §3)

@@ -3,7 +3,8 @@ async (page) => {
   // docs/design/investments-redesign/harness/mock-fixtures.js (clock pinned to 2026-09-29).
   const size = page.viewportSize();
   const tag = size.width < 640 ? 'phone' : 'desktop';
-  const shot = (name) => page.screenshot({ path: `/Users/justin/code/personal/OtterMint/.claude/worktrees/period-picker/docs/design/period-picker/evidence/${tag}-${name}.png` });
+  // Run from the OtterMint checkout root.
+  const shot = (name) => page.screenshot({ path: `docs/design/period-picker/evidence/${tag}-${name}.png` });
   const out = {};
   const button = page.getByTestId('period-button');
   const label = async () => (await button.innerText()).trim();
