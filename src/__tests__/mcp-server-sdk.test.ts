@@ -770,9 +770,56 @@ describe("MCP server via @modelcontextprotocol/sdk Client", () => {
       expect((partialTrend.content as Array<{ text: string }>)[0].text).toContain(
         "both from and to"
       );
+
+      const badZone = await client.callTool({
+        name: "get_trends",
+        arguments: { preset: "MTD", timeZone: "Not/A_Zone" },
+      });
+      expect(badZone.isError).toBe(true);
     } finally {
       await client.close();
       await transport.close();
+    }
+  });
+
+  it("denies get_cashflow and get_trends when token lacks cashflow:read", async () => {
+    const token = configureToken([
+      "net_worth:read",
+      "investments:read",
+      "recurring:read",
+    ]);
+    const { client, transport } = await createSdkClient(token);
+    try {
+      const list = await client.listTools();
+      const names = list.tools.map((t) => t.name);
+      expect(names).not.toContain("get_cashflow");
+      expect(names).not.toContain("get_trends");
+    } finally {
+      await client.close();
+      await transport.close();
+    }
+
+    for (const toolName of ["get_cashflow", "get_trends"]) {
+      const res = await POST(
+        new Request("http://localhost:3000/api/mcp", {
+          method: "POST",
+          headers: {
+            host: "localhost:3000",
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 101,
+            method: "tools/call",
+            params: { name: toolName, arguments: {} },
+          }),
+        })
+      );
+      expect(res.status).toBe(403);
+      const json = await res.json();
+      expect(json.error.code).toBe(-32003);
     }
   });
 });

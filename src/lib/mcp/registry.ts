@@ -33,6 +33,7 @@ import {
   getAgentTrends,
   getUserCashflow,
   getUserRecurringCharges,
+  isValidTimeZone,
   listUserCashflowItems,
   stripCashflowLineItems,
 } from "@/lib/services/cashflow";
@@ -136,6 +137,12 @@ const MONTH_SCHEMA = z
 const CATEGORY_KEY_SCHEMA = z
   .string()
   .regex(/^[A-Z0-9_]{1,80}$/, "Must be an uppercase category key");
+const TIME_ZONE_SCHEMA = z
+  .string()
+  .min(1)
+  .max(100)
+  .refine(isValidTimeZone, "Must be a valid IANA time zone")
+  .optional();
 const MUTATION_ID_SCHEMA = z
   .string()
   .regex(/^[A-Za-z0-9_.:-]{8,128}$/, "Invalid mutationId format")
@@ -881,14 +888,17 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       months: z.number().int().min(1).max(60).optional().default(6),
+      timeZone: TIME_ZONE_SCHEMA,
     },
     handler: async (args, ctx) => {
       const data = await withUser(ctx.auth.userId, (tx) =>
-        getUserCashflow(tx, ctx.auth.userId, args.months)
+        getUserCashflow(tx, ctx.auth.userId, args.months, {
+          timeZone: args.timeZone,
+        })
       );
       return {
         ok: true,
-        payload: { months: stripCashflowLineItems(data.months) },
+        payload: { asOf: data.asOf, months: stripCashflowLineItems(data.months) },
       };
     },
   }),
@@ -943,6 +953,7 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
       from: MONTH_SCHEMA.optional(),
       to: MONTH_SCHEMA.optional(),
       topCategories: z.number().int().min(1).max(25).optional().default(8),
+      timeZone: TIME_ZONE_SCHEMA,
     },
     handler: async (args, ctx) => {
       if ((args.from && !args.to) || (!args.from && args.to)) {
@@ -965,7 +976,9 @@ export const MCP_TOOL_REGISTRY: readonly McpToolDefinition[] = [
       }
 
       const payload = await withUser(ctx.auth.userId, (tx) =>
-        getAgentTrends(tx, ctx.auth.userId, period, args.topCategories)
+        getAgentTrends(tx, ctx.auth.userId, period, args.topCategories, {
+          timeZone: args.timeZone,
+        })
       );
       return { ok: true, payload };
     },
