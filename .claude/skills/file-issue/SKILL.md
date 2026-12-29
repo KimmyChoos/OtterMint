@@ -5,7 +5,7 @@ description: File a GitHub issue on this repo with structured acceptance criteri
 
 # File GitHub Issue
 
-Create a well-structured GitHub issue on `justinchoo93/OtterFin` with auto-generated acceptance criteria.
+Create a well-structured GitHub issue on this OtterMint repository with auto-generated acceptance criteria.
 
 ## When to use
 
@@ -15,16 +15,29 @@ Create a well-structured GitHub issue on `justinchoo93/OtterFin` with auto-gener
 
 ## Prerequisites
 
-Before filing, ensure the `justinchoo93` GitHub account is the active account:
+Run `git remote get-url origin` from the OtterMint checkout. Read the owner
+and repo from the GitHub URL, stripping the trailing `.git`. Verify any SSH
+alias points to github.com. Stop if the destination is ambiguous.
+
+Set `repo` to the resolved `OWNER/OtterMint`. Set `login` from local account
+instructions or the sole stored GitHub login. If multiple accounts are
+available without guidance, ask which to use. Keep the global login unchanged.
 
 ```bash
-gh auth switch --user justinchoo93
+otter_gh() (
+  unset GH_TOKEN GITHUB_TOKEN GH_REPO
+  GH_TOKEN="$(gh auth token --hostname github.com --user "${login:?}")" || exit 1
+  [ -n "$GH_TOKEN" ] || exit 1
+  export GH_TOKEN GH_HOST=github.com
+  [ "$(gh api user --jq .login)" = "$login" ] || exit 1
+  gh "$@"
+)
+otter_gh api user --jq .login
+otter_gh repo view "${repo:?}" --json nameWithOwner --jq .nameWithOwner
 ```
 
-Always run this before any `gh` commands. If it fails, stop and tell the user to authenticate:
-```bash
-gh auth login
-```
+Stop on any failure or mismatch. Include the verified destination and login
+in the approval request and use the same shell for issue creation.
 
 ## Gather information
 
@@ -121,8 +134,8 @@ Before filing, show the user the full issue (title, labels, and body) and ask fo
 ## File the issue
 
 ```bash
-gh issue create \
-  --repo justinchoo93/OtterFin \
+otter_gh issue create \
+  --repo "$repo" \
   --title "{title}" \
   --label "{category_label}" \
   --body "$(cat <<'EOF'
