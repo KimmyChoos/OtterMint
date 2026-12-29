@@ -19,6 +19,11 @@ services:
       interval: 30s
       timeout: 5s
       retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # NO ports: section — the DB is never published to the host.
 
   ottermint:
@@ -49,6 +54,11 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # NO ports: section — Caddy reaches it via proxy_net Docker DNS (ottermint:3000).
 
 networks:

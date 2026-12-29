@@ -13,6 +13,7 @@ const {
   mockDecrypt,
   mockWithUser,
   mockRecordEvent,
+  mockLogAuthEvent,
 } = vi.hoisted(() => ({
   mockDbExecute: vi.fn(),
   mockCreateSession: vi.fn(),
@@ -21,6 +22,7 @@ const {
   mockDecrypt: vi.fn(),
   mockWithUser: vi.fn(),
   mockRecordEvent: vi.fn(),
+  mockLogAuthEvent: vi.fn(),
 }));
 
 const AUTH_ERROR = new Error("AUTH_ERROR");
@@ -59,6 +61,7 @@ vi.mock("@/lib/mcp/activity", () => ({
 
 vi.mock("@/lib/logging", () => ({
   logServerError: vi.fn(),
+  logAuthEvent: mockLogAuthEvent,
 }));
 
 import { GET as configGet } from "@/app/api/auth/otter-id/config/route";
@@ -424,6 +427,61 @@ describe("Otter ID browser OIDC flows", () => {
     expect(new URL(badState.headers.get("location")!).searchParams.get("error")).toBe(
       "otter_id_failed"
     );
+
+    const errorMappings: Array<[string, string]> = [
+      [
+        "error=access_denied&state=expected-state&error_description=Only+accounts+on+this+household%27s+list+can+use+Otter.",
+        "not_authorized",
+      ],
+      [
+        "error=access_denied&state=expected-state&error_description=This+Google+account+domain+is+not+allowed+for+this+household.",
+        "domain_not_allowed",
+      ],
+      [
+        "error=access_denied&state=expected-state&error_description=Your+Google+email+address+must+be+verified+before+signing+in.",
+        "email_unverified",
+      ],
+      [
+        "error=access_denied&state=expected-state&error_description=Google+did+not+complete+sign-in+for+this+account.",
+        "google_refused",
+      ],
+      [
+        "error=access_denied&state=expected-state&error_description=Google+sign-in+expired+or+could+not+be+verified.",
+        "otter_id_expired",
+      ],
+      [
+        "error=server_error&state=expected-state",
+        "otter_id_failed",
+      ],
+      [
+        "error=access_denied&state=wrong-state&error_description=This+Google+account+domain+is+not+allowed.",
+        "otter_id_failed",
+      ],
+    ];
+    for (const [qs, expectedCode] of errorMappings) {
+      const errRes = await callbackGet(
+        new NextRequest(`http://localhost:3000/api/auth/otter-id/callback?${qs}`, {
+          headers: { cookie: cookieHeader({ [OTTER_ID_OAUTH_COOKIE]: oauthState }) },
+        })
+      );
+      expect(errRes.status).toBe(302);
+      expect(new URL(errRes.headers.get("location")!).searchParams.get("error")).toBe(
+        expectedCode
+      );
+    }
+    expect(mockLogAuthEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "oauth.callback", outcome: "denied", reason: "google_refused" })
+    );
+    expect(mockLogAuthEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "oauth.callback", outcome: "denied", reason: "domain_not_allowed" })
+    );
+    expect(mockLogAuthEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "oauth.callback", outcome: "denied", reason: "state_mismatch" })
+    );
+    const loggedBlob = JSON.stringify(mockLogAuthEvent.mock.calls);
+    for (const forbidden of ["@example.test", "verifier", "expected-state", "wrong-state", "oid-"]) {
+      expect(loggedBlob).not.toContain(forbidden);
+    }
 
     nextMemberResponse = { active: false };
     nextIdToken = await signJwt({

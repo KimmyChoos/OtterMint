@@ -8,6 +8,12 @@ import { runPlatformPasskeyAuthentication } from "@/lib/auth/webauthn-client";
 const ERROR_MESSAGES: Record<string, string> = {
   not_authorized:
     "This Google account is not on this household's list.",
+  domain_not_allowed:
+    "This Google account domain is not allowed for this household.",
+  email_unverified:
+    "Your Google email address must be verified before signing in.",
+  google_refused:
+    "Google did not complete sign-in for this account. Please try again or check which Google account is selected.",
   account_conflict:
     "This email is already connected to a different sign-in method.",
   otter_id_expired:

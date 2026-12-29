@@ -13,6 +13,7 @@ import {
   type OtterIdOAuthCookiePayload,
 } from "@/lib/auth/otter-id";
 import { enforceRateLimit, getClientIp } from "@/lib/rate-limit";
+import { logAuthEvent } from "@/lib/logging";
 
 export async function GET(request: NextRequest) {
   const config = getOtterIdConfig();
@@ -102,5 +103,6 @@ export async function GET(request: NextRequest) {
     sealed,
     getSessionCookieOptions(Math.floor(OTTER_ID_STATE_TTL_MS / 1000))
   );
+  logAuthEvent({ event: "oauth.start", outcome: "redirect", intent, silent, httpStatus: 302 });
   return response;
 }
