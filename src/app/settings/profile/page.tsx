@@ -17,14 +17,6 @@ interface PasskeyItem {
   createdAt: string;
 }
 
-interface ConnectedAppItem {
-  clientId: string;
-  name: string;
-  resources: { identifier: string; name: string }[];
-  scopes: string[];
-  enabled: boolean;
-}
-
 interface UserInfo {
   id: string;
   email: string;
@@ -49,7 +41,6 @@ export default function ProfileSettingsPage() {
   const [deleteMessage, setDeleteMessage] = useState("");
   const [otterIdEnabled, setOtterIdEnabled] = useState(false);
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
-  const [connectedApps, setConnectedApps] = useState<ConnectedAppItem[]>([]);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [passkeyMessage, setPasskeyMessage] = useState("");
   const [passkeyError, setPasskeyError] = useState(false);
@@ -95,23 +86,21 @@ export default function ProfileSettingsPage() {
           setUser(data.user);
           setDisplayName(data.user.displayName);
           if (data.user.otterIdLinked) {
-            void loadPasskeysAndApps();
+            void loadPasskeys();
           }
         }
         setOtterIdEnabled(Boolean(data.otterIdEnabled));
       });
   }, []);
 
-  async function loadPasskeysAndApps() {
+  async function loadPasskeys() {
     try {
       const res = await fetch("/api/auth/otter-id/passkeys", { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as {
         passkeys?: PasskeyItem[];
-        apps?: ConnectedAppItem[];
       };
       setPasskeys(Array.isArray(data.passkeys) ? data.passkeys : []);
-      setConnectedApps(Array.isArray(data.apps) ? data.apps : []);
     } catch {
       // Ignore transient load errors.
     }
@@ -124,7 +113,7 @@ export default function ProfileSettingsPage() {
     try {
       await runPlatformPasskeyRegistration(defaultDevicePasskeyName());
       setPasskeyMessage("Face ID added for this device.");
-      await loadPasskeysAndApps();
+      await loadPasskeys();
     } catch (err) {
       setPasskeyError(true);
       setPasskeyMessage(
@@ -154,7 +143,7 @@ export default function ProfileSettingsPage() {
         return;
       }
       setPasskeyMessage("Passkey removed.");
-      await loadPasskeysAndApps();
+      await loadPasskeys();
     } finally {
       setPasskeyBusy(false);
     }
@@ -199,28 +188,6 @@ export default function ProfileSettingsPage() {
             ? err.message
             : "Could not verify Face ID."
       );
-    } finally {
-      setPasskeyBusy(false);
-    }
-  }
-
-  async function handleToggleConnectedApp(clientId: string, enabled: boolean) {
-    setPasskeyBusy(true);
-    setPasskeyMessage("");
-    setPasskeyError(false);
-    try {
-      const res = await fetch("/api/auth/otter-id/grants", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientId, enabled }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setPasskeyError(true);
-        setPasskeyMessage(data.error || "Could not update connected app.");
-        return;
-      }
-      await loadPasskeysAndApps();
     } finally {
       setPasskeyBusy(false);
     }
@@ -564,42 +531,6 @@ export default function ProfileSettingsPage() {
                     />
                   </label>
                 </div>
-
-                {connectedApps.length > 0 && (
-                  <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg-tertiary)] p-3">
-                    <p className="text-xs font-medium text-[var(--text-secondary)]">
-                      Connected Otter apps
-                    </p>
-                    <ul className="divide-y divide-[var(--border)]">
-                      {connectedApps.map((app) => (
-                        <li
-                          key={app.clientId}
-                          className="flex items-center justify-between gap-3 py-2 text-xs"
-                        >
-                          <div>
-                            <p className="font-medium text-[var(--text-primary)]">
-                              {app.name}
-                            </p>
-                            <p className="text-[var(--text-muted)]">
-                              Can read your own{" "}
-                              {app.resources.map((r) => r.name).join(", ") || "data"}
-                            </p>
-                          </div>
-                          <input
-                            type="checkbox"
-                            aria-label={`Allow ${app.name} to read my data`}
-                            checked={app.enabled}
-                            disabled={passkeyBusy}
-                            onChange={(e) =>
-                              void handleToggleConnectedApp(app.clientId, e.target.checked)
-                            }
-                            className="h-4 w-4 accent-[var(--accent-blue)]"
-                          />
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
 
                 {passkeyMessage && (
                   <p
