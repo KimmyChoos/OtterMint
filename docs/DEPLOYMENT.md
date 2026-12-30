@@ -205,6 +205,18 @@ of this change, so before setting `MCP_ENABLED=true` in production:
    by unsetting `MCP_WRITES_ENABLED` / `MCP_ENABLED` or revoking tokens in
    **Settings → Agent Access**.
 
+### 5.7 Migration `0019` (Archetype 2 native iOS `device_sessions`)
+
+Migration `0019_mixed_carmella_unuscione.sql` creates the `device_sessions` table
+(storing `SHA-256` hashes of per-phone Keychain `DeviceKey`s only), enables and
+forces RLS for `app_user`, and defines narrow `SECURITY DEFINER` helpers
+(`lookup_device_session`, `upsert_device_session`, `touch_device_session`,
+`delete_device_session`, `revoke_device_sessions_by_sub`). Apply it atomically
+via §5.5 before deploying the Archetype 2 backend, and configure
+`OTTERMINT_OIDC_CLIENT_ID=ottermint-service`, `OTTERMINT_NATIVE_CLIENT_ID=ottermint-ios`,
+`OTTERMINT_NATIVE_REDIRECT_URI=ottermint://auth`, and `OTTERMINT_WEBHOOK_SECRET`
+in the NAS `.env`.
+
 ---
 
 ## 6. Verify

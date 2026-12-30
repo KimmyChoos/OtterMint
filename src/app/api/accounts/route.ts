@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { logServerError } from "@/lib/logging";
-import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
+import { authErrorStatus, getUserId, isAuthError } from "@/lib/auth/get-user-id";
 import { withUser } from "@/lib/db/with-user";
 import {
   listUserAccounts,
@@ -21,7 +21,10 @@ export async function GET() {
     return NextResponse.json({ accounts: allAccounts, itemStatuses });
   } catch (error) {
     if (isAuthError(error)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return NextResponse.json(
+        { error: error.message },
+        { status: authErrorStatus(error) }
+      );
     }
     logServerError("Failed to fetch accounts", error);
     return NextResponse.json(

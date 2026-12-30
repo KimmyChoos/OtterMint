@@ -71,6 +71,31 @@ export const sessions = pgTable(
   (t) => [index("idx_sessions_user_id").on(t.userId)]
 );
 
+// Per-phone native iOS sessions keyed by SHA-256 hash of a rotating 64-hex
+// Keychain DeviceKey. Raw device keys are never stored.
+export const deviceSessions = pgTable(
+  "device_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    otterIdSub: text("otter_id_sub").notNull(),
+    keyHash: text("key_hash").notNull().unique(),
+    phoneName: text("phone_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("idx_device_sessions_user_id").on(t.userId),
+    index("idx_device_sessions_otter_id_sub").on(t.otterIdSub),
+  ]
+);
+
 // ─── Groups ──────────────────────────────────────────────────────────────────
 
 export const groups = pgTable("groups", {

@@ -1,0 +1,60 @@
+name: OtterMint
+options:
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    DEVELOPMENT_TEAM: JX5C53X37N
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: 1
+    TARGETED_DEVICE_FAMILY: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+targets:
+  OtterMint:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.justinchoo.OtterMint
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        INFOPLIST_FILE: OtterMint-Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_NSFaceIDUsageDescription: OtterMint uses Face ID to unlock your household finances.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your private OtterMint service to sync accounts, transactions, and plans.
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+  OtterMintTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: OtterMint
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.justinchoo.OtterMint.tests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+  OtterMintUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: OtterMint
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.justinchoo.OtterMint.uitests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+schemes:
+  OtterMint:
+    build:
+      targets:
+        OtterMint: all
+    test:
+      targets: [OtterMintTests, OtterMintUITests]

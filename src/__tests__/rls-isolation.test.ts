@@ -4,12 +4,12 @@
 //
 // Unlike every other test in this repo (which mocks `@/lib/db`), this suite
 // connects to a REAL local Postgres so that actual Row-Level Security policies
-// run. It is gated behind RLS_TEST_DATABASE_URL: when that env var is unset the
-// whole suite is SKIPPED, so the default `npm test` (no database) stays green.
+// run. By default, `npm test` automatically starts a disposable embedded
+// PostgreSQL 17 cluster and applies all Drizzle migrations (0000-0019) via
+// `src/__tests__/setup/rls-postgres-setup.ts` — no Docker required.
 //
-// To run it: apply migrations 0000-0012, then set app_user's password out-of-band
-// (the role is created without one), e.g.:
-//   docker exec ottermint-test-db psql -U postgres -d ottermint -c "ALTER ROLE app_user PASSWORD '<pw>'"
+// You can still override it with an external migrated database by setting both
+// env vars before running `npm test`:
 //   RLS_TEST_DATABASE_URL=postgresql://app_user:<pw>@localhost:5433/ottermint \
 //   RLS_TEST_SUPERUSER_URL=postgresql://postgres:postgres@localhost:5433/ottermint \
 //   npm test -- rls-isolation
@@ -853,5 +853,45 @@ describe.skipIf(!APP_URL)("RLS full isolation", () => {
     );
     expect(bEvents).toHaveLength(0);
     expect(bReceipts).toHaveLength(0);
+  });
+
+  // ────────────────────────────────────────────────────────────────────────
+  // Migration 0019: Archetype 2 native device_sessions under forced RLS.
+  // ────────────────────────────────────────────────────────────────────────
+  it("device_sessions isolates rows across users and definers revoke PUBLIC execute", async () => {
+    const fns = [
+      "lookup_device_session(text)",
+      "upsert_device_session(uuid, text, text, text)",
+      "touch_device_session(uuid)",
+      "delete_device_session(uuid, uuid)",
+      "revoke_device_sessions_by_sub(text)",
+    ];
+    for (const fn of fns) {
+      const [pubExec] = await adminSql<{ can_exec: boolean }[]>`
+        select has_function_privilege('public', ${fn}, 'EXECUTE') as can_exec`;
+      expect(pubExec.can_exec).toBe(false);
+    }
+
+    const hashA = `a-${SUFFIX}`.padEnd(64, "0").slice(0, 64);
+    const subA = `sub-a-${SUFFIX}`;
+    const created = await asNobody((tx) =>
+      tx`select * from upsert_device_session(${userA}::uuid, ${subA}, ${hashA}, 'Phone A')`
+    );
+    expect(created).toHaveLength(1);
+
+    const bRows = await asUser(userB, (tx) =>
+      tx`select id from device_sessions where id = ${created[0].id}`
+    );
+    expect(bRows).toHaveLength(0);
+
+    const aRows = await asUser(userA, (tx) =>
+      tx`select id from device_sessions where id = ${created[0].id}`
+    );
+    expect(aRows).toHaveLength(1);
+
+    const removed = await asNobody((tx) =>
+      tx`select revoke_device_sessions_by_sub(${subA}) as removed`
+    );
+    expect(Number(removed[0].removed)).toBeGreaterThanOrEqual(1);
   });
 });

@@ -3,9 +3,10 @@
 // Real-database proof that a Plaid sync leaves the owner's categories alone:
 // the real syncTransactions upserts run against Postgres as app_user (Plaid's
 // API is mocked), then the real read helper still applies the owner's choice
-// and memory. Gated like rls-isolation.test.ts: skipped unless
-// RLS_TEST_DATABASE_URL and RLS_TEST_SUPERUSER_URL point at a migrated
-// disposable database.
+// and memory. By default, `npm test` runs this automatically against a
+// disposable embedded PostgreSQL 17 cluster via
+// `src/__tests__/setup/rls-postgres-setup.ts` — no Docker required. It still
+// honors explicit RLS_TEST_DATABASE_URL and RLS_TEST_SUPERUSER_URL overrides.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import postgres, { type Sql } from "postgres";

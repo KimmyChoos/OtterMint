@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { JetBrains_Mono, DM_Sans, Instrument_Serif } from "next/font/google";
-import { AppLockGate } from "@/components/auth/AppLockGate";
 import "./globals.css";
 
 const dmSans = DM_Sans({
@@ -15,7 +14,6 @@ const jetbrainsMono = JetBrains_Mono({
   weight: ["400", "500", "600"],
 });
 
-// Display face for titles only; see docs/design-system.md.
 const instrumentSerif = Instrument_Serif({
   variable: "--font-instrument-serif",
   subsets: ["latin"],
@@ -24,7 +22,7 @@ const instrumentSerif = Instrument_Serif({
 
 export const metadata: Metadata = {
   title: "OtterMint",
-  description: "Personal finance dashboard",
+  description: "Personal finance for iPhone — backend service and read-only share links.",
 };
 
 export default function RootLayout({
@@ -37,7 +35,7 @@ export default function RootLayout({
       <body
         className={`${dmSans.variable} ${jetbrainsMono.variable} ${instrumentSerif.variable} antialiased`}
       >
-        <AppLockGate>{children}</AppLockGate>
+        {children}
       </body>
     </html>
   );

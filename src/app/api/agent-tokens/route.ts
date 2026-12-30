@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
-import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
-import { SESSION_COOKIE_NAME } from "@/lib/auth/cookies";
+import {
+  authErrorStatus,
+  getAuthenticatedDeviceSession,
+  getUserId,
+  isAuthError,
+} from "@/lib/auth/get-user-id";
 import { withUser } from "@/lib/db/with-user";
 import {
   agentTokenEvents,
@@ -121,8 +125,8 @@ export async function GET() {
   } catch (error) {
     if (isAuthError(error)) {
       return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401, headers: NO_STORE_HEADERS }
+        { error: error.message },
+        { status: authErrorStatus(error), headers: NO_STORE_HEADERS }
       );
     }
     logServerError("Failed to fetch agent tokens", error);
@@ -135,7 +139,8 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const userId = await getUserId();
+    const deviceSession = await getAuthenticatedDeviceSession();
+    const userId = deviceSession.userId;
 
     const limited = await enforceRateLimit("agentTokenCreate", userId);
     if (limited) return limited;
@@ -200,21 +205,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const sessionId = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-
     const outcome = await withUser(userId, async (tx) => {
-      const reauth = await verifyOwnerReauth(tx, userId, {
-        password: input.password,
-        code: input.code,
-        sessionId,
-        useOtterIdReauth: input.useOtterIdReauth === true,
-      });
-      if (!reauth.ok) {
-        return {
-          ok: false as const,
-          status: reauth.status,
-          error: reauth.error,
-        };
+      if (input.confirmNativeSession !== true) {
+        const reauth = await verifyOwnerReauth(tx, userId, {
+          password: input.password,
+          code: input.code,
+          sessionId: deviceSession.sessionId,
+          useOtterIdReauth: input.useOtterIdReauth === true,
+        });
+        if (!reauth.ok) {
+          return {
+            ok: false as const,
+            status: reauth.status,
+            error: reauth.error,
+          };
+        }
       }
 
       const generated = generateAgentToken();
@@ -257,8 +262,8 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (isAuthError(error)) {
       return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401, headers: NO_STORE_HEADERS }
+        { error: error.message },
+        { status: authErrorStatus(error), headers: NO_STORE_HEADERS }
       );
     }
     logServerError("Failed to create agent token", error);

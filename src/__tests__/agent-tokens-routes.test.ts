@@ -5,6 +5,7 @@ import { TOTP } from "otpauth";
 
 const {
   mockGetUserId,
+  mockGetSession,
   mockVerifyPassword,
   mockDecrypt,
   selectQueue,
@@ -12,6 +13,7 @@ const {
   updatedCalls,
 } = vi.hoisted(() => ({
   mockGetUserId: vi.fn(),
+  mockGetSession: vi.fn(),
   mockVerifyPassword: vi.fn(),
   mockDecrypt: vi.fn(),
   selectQueue: [] as unknown[][],
@@ -38,7 +40,9 @@ function makeChain(result: unknown) {
 
 vi.mock("@/lib/auth/get-user-id", () => ({
   getUserId: mockGetUserId,
+  getAuthenticatedDeviceSession: mockGetSession,
   isAuthError: (err: unknown) => err === AUTH_ERROR,
+  authErrorStatus: () => 401,
 }));
 
 vi.mock("@/lib/auth/password", () => ({
@@ -98,6 +102,13 @@ beforeEach(() => {
   insertedTokens.length = 0;
   updatedCalls.length = 0;
   mockGetUserId.mockResolvedValue(USER_ID);
+  mockGetSession.mockResolvedValue({
+    sessionId: SESSION_ID,
+    userId: USER_ID,
+    otterIdSub: "oid-sam",
+    phoneName: "iPhone",
+    member: { active: true, owner: true },
+  });
   mockVerifyPassword.mockResolvedValue(true);
   mockDecrypt.mockReturnValue(TOTP_SECRET);
   process.env.MCP_ENABLED = "true";
@@ -192,6 +203,21 @@ describe("/api/agent-tokens routes", () => {
     expect(json.record.scopes).toContain("plaid:refresh");
     expect(insertedTokens[0].tokenHash).toBe(hashAgentToken(json.token));
     expect(insertedTokens[0].tokenHash).not.toBe(json.token);
+  });
+
+  it("POST creates a token directly from a verified native session with confirmNativeSession", async () => {
+    const res = await POST(
+      postRequest({
+        label: "iPhone Shortcut",
+        preset: "read_only",
+        expiresInDays: 30,
+        confirmNativeSession: true,
+      })
+    );
+    expect(res.status).toBe(201);
+    const json = await res.json();
+    expect(json.token).toMatch(/^omt_/);
+    expect(insertedTokens[0].tokenHash).toBe(hashAgentToken(json.token));
   });
 
   it("POST rejects invalid expiry and cashflow_details:read without transactions:read", async () => {
