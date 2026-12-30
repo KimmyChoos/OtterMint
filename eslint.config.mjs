@@ -16,6 +16,11 @@ const eslintConfig = defineConfig([
     ".playwright-mcp/**",
     // Playwright page functions for the database-free UI harness.
     "docs/design/**/harness/**",
+    // Native iOS app and Xcode project sources.
+    "App/**",
+    "Tests/**",
+    "UITests/**",
+    "OtterMint.xcodeproj/**",
   ]),
 ]);
 

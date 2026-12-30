@@ -1,5 +1,7 @@
 # OtterMint Feature Spec
 
+> **Status (December 2026 — Archetype 2 Native iOS):** OtterMint's interactive web/PWA frontend has been deprecated and replaced by the native Swift 6 / SwiftUI iPhone app (`App/`), authenticated via Otter ID Archetype 2 (`ottermint-ios` + `ottermint-service` + Keychain `DeviceKey` + native Face ID App Lock) with Plaid Hosted Link. See [`README.md`](README.md), [`docs/user-flows.md`](docs/user-flows.md), [`docs/journey-matrix.md`](docs/journey-matrix.md), and [`docs/testing.md`](docs/testing.md) for the current screens, routes, and auth contract. The legacy web spec below is retained for historical context.
+
 Personal finance dashboard that aggregates bank, investment, and retirement accounts to provide a unified view of household finances.
 
 ## Authentication

@@ -4,15 +4,17 @@ import { plaidItems } from "@/lib/db/schema";
 import { decrypt } from "@/lib/crypto";
 import { eq, and } from "drizzle-orm";
 import { CountryCode, type LinkTokenCreateRequest } from "plaid";
-import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
+import { authErrorStatus, getUserId, isAuthError } from "@/lib/auth/get-user-id";
 import { withUser } from "@/lib/db/with-user";
 import { logServerError } from "@/lib/logging";
 import { validateBoundedInteger } from "@/lib/validate-request";
 
+const DEFAULT_COMPLETION_REDIRECT_URI = "ottermint://plaid-complete";
+
 export async function POST(request: NextRequest) {
   try {
     const userId = await getUserId();
-    const { itemId } = await request.json();
+    const { itemId, mode, completionRedirectUri } = await request.json();
 
     const itemIdResult = validateBoundedInteger(
       itemId,
@@ -44,6 +46,25 @@ export async function POST(request: NextRequest) {
       country_codes: [CountryCode.Us],
       language: "en",
     };
+
+    if (mode === "hosted") {
+      const target =
+        typeof completionRedirectUri === "string" &&
+        completionRedirectUri.trim().length > 0
+          ? completionRedirectUri.trim()
+          : DEFAULT_COMPLETION_REDIRECT_URI;
+      if (!target.startsWith("ottermint://")) {
+        return NextResponse.json(
+          { error: "completionRedirectUri must use the ottermint:// scheme" },
+          { status: 400 }
+        );
+      }
+      req.hosted_link = {
+        completion_redirect_uri: target,
+        is_mobile_app: true,
+      };
+    }
+
     // Only send these when configured: an empty redirect_uri breaks sandbox linking.
     if (process.env.PLAID_REDIRECT_URI)
       req.redirect_uri = process.env.PLAID_REDIRECT_URI;
@@ -52,10 +73,16 @@ export async function POST(request: NextRequest) {
 
     const response = await plaidClient.linkTokenCreate(req);
 
-    return NextResponse.json({ link_token: response.data.link_token });
+    return NextResponse.json({
+      link_token: response.data.link_token,
+      hosted_link_url: response.data.hosted_link_url ?? null,
+    });
   } catch (error) {
     if (isAuthError(error)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return NextResponse.json(
+        { error: error.message },
+        { status: authErrorStatus(error) }
+      );
     }
     logServerError("Failed to create update link token", error);
     return NextResponse.json(

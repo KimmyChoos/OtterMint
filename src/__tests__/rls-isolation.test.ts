@@ -854,4 +854,44 @@ describe.skipIf(!APP_URL)("RLS full isolation", () => {
     expect(bEvents).toHaveLength(0);
     expect(bReceipts).toHaveLength(0);
   });
+
+  // ────────────────────────────────────────────────────────────────────────
+  // Migration 0019: Archetype 2 native device_sessions under forced RLS.
+  // ────────────────────────────────────────────────────────────────────────
+  it("device_sessions isolates rows across users and definers revoke PUBLIC execute", async () => {
+    const fns = [
+      "lookup_device_session(text)",
+      "upsert_device_session(uuid, text, text, text)",
+      "touch_device_session(uuid)",
+      "delete_device_session(uuid, uuid)",
+      "revoke_device_sessions_by_sub(text)",
+    ];
+    for (const fn of fns) {
+      const [pubExec] = await adminSql<{ can_exec: boolean }[]>`
+        select has_function_privilege('public', ${fn}, 'EXECUTE') as can_exec`;
+      expect(pubExec.can_exec).toBe(false);
+    }
+
+    const hashA = `a-${SUFFIX}`.padEnd(64, "0").slice(0, 64);
+    const subA = `sub-a-${SUFFIX}`;
+    const created = await asNobody((tx) =>
+      tx`select * from upsert_device_session(${userA}::uuid, ${subA}, ${hashA}, 'Phone A')`
+    );
+    expect(created).toHaveLength(1);
+
+    const bRows = await asUser(userB, (tx) =>
+      tx`select id from device_sessions where id = ${created[0].id}`
+    );
+    expect(bRows).toHaveLength(0);
+
+    const aRows = await asUser(userA, (tx) =>
+      tx`select id from device_sessions where id = ${created[0].id}`
+    );
+    expect(aRows).toHaveLength(1);
+
+    const removed = await asNobody((tx) =>
+      tx`select revoke_device_sessions_by_sub(${subA}) as removed`
+    );
+    expect(Number(removed[0].removed)).toBeGreaterThanOrEqual(1);
+  });
 });

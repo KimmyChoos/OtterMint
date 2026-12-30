@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
+import { authErrorStatus, getUserId, isAuthError } from "@/lib/auth/get-user-id";
 import { withUser } from "@/lib/db/with-user";
 import { users } from "@/lib/db/schema";
 import { getOtterIdConfig, isOtterIdEnabled, setOtterIdGrant } from "@/lib/auth/otter-id";
@@ -56,7 +56,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, clientId, enabled: body.enabled });
   } catch (error) {
     if (isAuthError(error)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return NextResponse.json(
+        { error: error.message },
+        { status: authErrorStatus(error) }
+      );
     }
     logServerError("Failed to update Otter ID grant", error);
     return NextResponse.json(

@@ -1,77 +1,65 @@
-import { cookies } from "next/headers";
-import { db } from "@/lib/db";
-import { sql } from "drizzle-orm";
+import { headers } from "next/headers";
+import {
+  authenticateDeviceKey,
+  extractBearerToken,
+  type AuthenticatedDeviceSession,
+} from "@/lib/auth/device-session";
 
-const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+export class AuthError extends Error {
+  readonly status: number;
 
-interface SessionLookupRow {
-  user_id: string;
-  expires_at: Date;
-  mfa_pending: boolean;
-  mfa_failed_attempts: number;
-  mfa_locked_until: Date | null;
+  constructor(message: string, status = 401) {
+    super(message);
+    this.name = "AuthError";
+    this.status = status;
+  }
 }
 
 /**
- * Gets the authenticated user's ID by validating the session cookie against the DB.
- * Called from API route handlers (Node.js runtime, so postgres.js works).
- * Throws if no valid session exists.
- *
- * Runs on the global (un-scoped) `db` connection: the session row must be
- * findable BEFORE we know whose it is, so it cannot be read under a per-user
- * RLS context (chicken-and-egg). Reads/slides go through the SECURITY DEFINER
- * functions `lookup_session` / `slide_session`, which is the only way the
- * non-superuser app_user role may touch `sessions` outside its own RLS scope.
+ * Authenticates the current request strictly from the `Authorization: Bearer`
+ * 64-hex Keychain DeviceKey header (Archetype 2 native iOS session).
+ * Cookies are never accepted.
  */
+export async function getAuthenticatedDeviceSession(): Promise<AuthenticatedDeviceSession> {
+  const headerStore = await headers();
+  const token = extractBearerToken(headerStore.get("authorization"));
+  if (!token) {
+    throw new AuthError("Missing authorization header", 401);
+  }
+  try {
+    return await authenticateDeviceKey(token);
+  } catch (error) {
+    if (isAuthError(error)) {
+      throw error;
+    }
+    throw new AuthError("Authentication failed", 401);
+  }
+}
+
 export async function getUserId(): Promise<string> {
-  const cookieStore = await cookies();
-  const sessionId = cookieStore.get("session_id")?.value;
+  const session = await getAuthenticatedDeviceSession();
+  return session.userId;
+}
 
-  if (!sessionId) {
-    throw new AuthError("No session cookie");
-  }
-
-  // Validate UUID format to avoid DB cast errors
-  const uuidRegex =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!uuidRegex.test(sessionId)) {
-    throw new AuthError("Invalid session cookie");
-  }
-
-  const rows = (await db.execute(
-    sql`select * from lookup_session(${sessionId})`
-  )) as unknown as SessionLookupRow[];
-
-  if (rows.length === 0) {
-    throw new AuthError("Session not found");
-  }
-
-  const session = rows[0];
-  if (new Date(session.expires_at) < new Date()) {
-    throw new AuthError("Session expired");
-  }
-
-  if (session.mfa_pending) {
-    throw new AuthError("MFA verification required");
-  }
-
-  // Sliding expiry: refresh on each request
-  const newExpiry = new Date(Date.now() + SESSION_DURATION_MS);
-  await db.execute(
-    sql`select slide_session(${sessionId}, ${newExpiry.toISOString()}::timestamptz)`
+/** Returns true if the error is an AuthError / DeviceSessionError. */
+export function isAuthError(
+  error: unknown
+): error is AuthError | { name: "AuthError"; status?: number; message: string } {
+  return (
+    error instanceof AuthError ||
+    (error instanceof Error && error.name === "AuthError")
   );
-
-  return session.user_id;
 }
 
-export class AuthError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "AuthError";
+/** Returns the HTTP status for an AuthError (503 on Otter ID outage, else 401). */
+export function authErrorStatus(error: unknown): number {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    typeof (error as { status: unknown }).status === "number"
+  ) {
+    return (error as { status: number }).status;
   }
-}
-
-/** Returns true if the error is an AuthError (invalid/expired session). */
-export function isAuthError(error: unknown): error is AuthError {
-  return error instanceof AuthError;
+  return 401;
 }

@@ -12,15 +12,15 @@ export default function PrivacyPolicyPage() {
           href="/"
           className="mb-8 inline-block text-sm text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
         >
-          &larr; Back to dashboard
+          &larr; Back to OtterMint
         </Link>
 
         <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] p-6 sm:p-8">
-          <h1 className="text-xl font-semibold text-[var(--text-primary)]">
+          <h1 className="font-serif text-2xl text-[var(--text-primary)]">
             Privacy Policy
           </h1>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Last updated: March 6, 2026
+            Last updated: December 29, 2026
           </p>
 
           <div className="mt-6 space-y-6 text-sm leading-relaxed text-[var(--text-secondary)]">
@@ -29,160 +29,86 @@ export default function PrivacyPolicyPage() {
                 1. What We Collect
               </h2>
               <p>
-                OtterMint collects the following data to provide you with a
-                personal finance dashboard:
+                OtterMint collects only the data needed to run your household
+                personal finance app on iPhone:
               </p>
               <ul className="mt-2 list-disc space-y-1 pl-5">
                 <li>
-                  <strong>Account information:</strong> Email address, display
-                  name, and hashed password for authentication.
+                  <strong>Identity:</strong> Household email address, display
+                  name, and immutable Otter ID subject identifier returned by
+                  Google sign-in through Otter ID.
                 </li>
                 <li>
-                  <strong>Financial account data:</strong> Bank account names,
-                  types, balances, and last-four digits (mask) retrieved via
-                  Plaid.
+                  <strong>Device sessions:</strong> Device display name and a
+                  SHA-256 hash of each phone&apos;s rotating Keychain device key.
+                  Raw device keys never leave your iPhone Keychain.
                 </li>
                 <li>
-                  <strong>Transactions:</strong> Transaction amounts, dates,
-                  merchant names, and categories retrieved via Plaid.
+                  <strong>Financial account data:</strong> Account names, types,
+                  balances, and last-four digits (mask) retrieved via Plaid.
                 </li>
                 <li>
-                  <strong>Investment holdings:</strong> Security names, ticker
-                  symbols, quantities, prices, and values retrieved via Plaid.
+                  <strong>Transactions &amp; investments:</strong> Amounts,
+                  dates, merchant names, categories, holdings, prices, and
+                  investment transactions retrieved via Plaid.
                 </li>
                 <li>
-                  <strong>Manual accounts:</strong> Any accounts you add
-                  manually, including name, type, and balance.
-                </li>
-                <li>
-                  <strong>Net worth snapshots:</strong> Daily aggregated
-                  financial summaries for trend tracking.
+                  <strong>Manual accounts, FIRE plans &amp; snapshots:</strong>{" "}
+                  Accounts and planning assumptions you enter, plus daily
+                  aggregated snapshots.
                 </li>
               </ul>
             </section>
 
             <section>
               <h2 className="mb-2 font-semibold text-[var(--text-primary)]">
-                2. How We Store Your Data
+                2. How We Store &amp; Protect Your Data
               </h2>
               <ul className="list-disc space-y-1 pl-5">
                 <li>
-                  Plaid access tokens are encrypted at rest using AES-256-GCM
-                  authenticated encryption.
+                  Authentication uses Otter ID OAuth 2.1 + PKCE with a shared
+                  system browser session and optional native Face ID / passcode
+                  App Lock powered by Apple&apos;s LocalAuthentication framework.
                 </li>
                 <li>
-                  Passwords are hashed using bcrypt with a cost factor of 12.
+                  Plaid access tokens are encrypted at rest using AES-256-GCM.
                 </li>
                 <li>
-                  All data is stored in a PostgreSQL database with TLS-encrypted
-                  connections.
+                  All PostgreSQL tables enforce row-level security scoped to
+                  your user ID and verified household group membership.
                 </li>
                 <li>
-                  All data in transit between your browser and our servers is
-                  encrypted via TLS 1.2 or higher.
+                  Sign-in diagnostics are strictly redacted and never include
+                  emails, tokens, authorization codes, or device keys.
                 </li>
               </ul>
             </section>
 
             <section>
               <h2 className="mb-2 font-semibold text-[var(--text-primary)]">
-                3. How We Use Your Data
+                3. Third-Party Services &amp; Sharing
               </h2>
               <p>
-                Your data is used solely to display your financial information
-                within the OtterMint dashboard. We do not sell, rent, or share
-                your personal or financial data with any third parties.
+                We do not sell, rent, or track your data. OtterMint connects to
+                your financial institutions through <strong>Plaid</strong>{" "}
+                (using Plaid Hosted Link inside a secure iOS authentication
+                session). Read-only share links (<code>/shared/…</code>),
+                household groups, and Otter MCP read access are strictly
+                controlled by you and revocable at any time.
               </p>
             </section>
 
             <section>
               <h2 className="mb-2 font-semibold text-[var(--text-primary)]">
-                4. Third-Party Services
+                4. Your Rights &amp; Deletion
               </h2>
               <p>
-                We use{" "}
-                <strong>Plaid</strong> to securely connect to your financial
-                institutions. Plaid accesses your financial data on your behalf
-                under their own{" "}
-                <a
-                  href="https://plaid.com/legal/#end-user-privacy-policy"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[var(--accent-blue)] hover:underline"
-                >
-                  privacy policy
-                </a>
-                . We store only the data necessary to display your dashboard.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="mb-2 font-semibold text-[var(--text-primary)]">
-                5. Data Sharing
-              </h2>
-              <p>
-                If you use household/group features, your financial data may be
-                visible to other members of your group. You control group
-                membership and can leave at any time. Share links you create
-                allow read-only access to selected data; you can revoke them at
-                any time.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="mb-2 font-semibold text-[var(--text-primary)]">
-                6. Your Rights
-              </h2>
-              <ul className="list-disc space-y-1 pl-5">
-                <li>
-                  <strong>Access:</strong> You can view all your data through the
-                  dashboard at any time.
-                </li>
-                <li>
-                  <strong>Deletion:</strong> You can delete your account and all
-                  associated data from the Profile &amp; Settings page. This
-                  action is permanent and irreversible.
-                </li>
-                <li>
-                  <strong>Revocation:</strong> You can disconnect financial
-                  institutions and revoke share links at any time.
-                </li>
-              </ul>
-            </section>
-
-            <section>
-              <h2 className="mb-2 font-semibold text-[var(--text-primary)]">
-                7. Data Retention
-              </h2>
-              <p>
-                We retain your data for as long as your account is active. When
-                you delete your account, all associated data — including
-                financial accounts, transactions, holdings, snapshots, and
-                manual accounts — is permanently deleted. Session data expires
-                automatically after 30 days of inactivity.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="mb-2 font-semibold text-[var(--text-primary)]">
-                8. Security
-              </h2>
-              <p>
-                We implement industry-standard security measures including
-                encrypted data storage, secure session management, multi-factor
-                authentication, and security headers (HSTS, CSP). For questions
-                or concerns about our security practices, contact us at the
-                email below.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="mb-2 font-semibold text-[var(--text-primary)]">
-                9. Contact
-              </h2>
-              <p>
-                For privacy-related inquiries, contact us at{" "}
-                <strong>justin.k.choo@gmail.com</strong>.
+                You can sign out individual phones, revoke household memberships
+                or share links, disconnect institutions, or permanently delete
+                your account inside the OtterMint iOS app under{" "}
+                <strong>Account &amp; Face ID</strong>. Account deletion
+                attempts to revoke all Plaid tokens and cascades deletion across
+                all stored data and device sessions.
               </p>
             </section>
           </div>

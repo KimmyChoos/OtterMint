@@ -3,6 +3,7 @@ import {
   createDecipheriv,
   createHash,
   randomBytes,
+  timingSafeEqual,
 } from "crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { isAgentScope, type AgentScope } from "@/lib/mcp/scopes";
@@ -19,10 +20,30 @@ export interface OtterIdConfig {
   issuer: string;
   clientId: string;
   clientSecret: string;
+  nativeClientId: string;
+  nativeRedirectUri: string;
+  webhookSecret: string | null;
   publicOttermintUrl: string;
   redirectUri: string;
   mcpResourceUrl: string;
 }
+
+export interface NativePublicAuthConfig {
+  google: {
+    authorizeUrl: string;
+    clientId: string;
+    redirectUri: string;
+  } | null;
+}
+
+export type OtterIdMemberStatus =
+  | { status: "active"; member: OtterIdMemberInfo }
+  | { status: "inactive" }
+  | { status: "unreachable" };
+
+export type NativeCodeExchangeResult =
+  | { ok: true; sub: string; name?: string }
+  | { ok: false; status: 403 | 503; reason: string };
 
 export interface OtterIdOAuthCookiePayload {
   state: string;
@@ -159,7 +180,12 @@ export function getOtterIdConfig(): OtterIdConfig | null {
 
   const publicUrl = stripTrailingSlash(publicUrlRaw);
   const clientId =
-    process.env.OTTERMINT_OIDC_CLIENT_ID?.trim() || "ottermint-web";
+    process.env.OTTERMINT_OIDC_CLIENT_ID?.trim() || "ottermint-service";
+  const nativeClientId =
+    process.env.OTTERMINT_NATIVE_CLIENT_ID?.trim() || "ottermint-ios";
+  const nativeRedirectUri =
+    process.env.OTTERMINT_NATIVE_REDIRECT_URI?.trim() || "ottermint://auth";
+  const webhookSecret = process.env.OTTERMINT_WEBHOOK_SECRET?.trim() || null;
 
   return {
     publicUrl,
@@ -167,10 +193,37 @@ export function getOtterIdConfig(): OtterIdConfig | null {
     issuer: `${publicUrl}/api/auth`,
     clientId,
     clientSecret,
+    nativeClientId,
+    nativeRedirectUri,
+    webhookSecret,
     publicOttermintUrl,
     redirectUri: `${publicOttermintUrl}/api/auth/otter-id/callback`,
     mcpResourceUrl: `${publicOttermintUrl}/api/mcp`,
   };
+}
+
+export function getNativePublicAuthConfig(): NativePublicAuthConfig {
+  const config = getOtterIdConfig();
+  if (!config) {
+    return { google: null };
+  }
+  return {
+    google: {
+      authorizeUrl: `${config.publicUrl}/api/auth/oauth2/authorize`,
+      clientId: config.nativeClientId,
+      redirectUri: config.nativeRedirectUri,
+    },
+  };
+}
+
+export function verifyWebhookSecret(token: string | null | undefined): boolean {
+  const config = getOtterIdConfig();
+  if (!config?.webhookSecret || !token) {
+    return false;
+  }
+  const expected = createHash("sha256").update(config.webhookSecret, "utf8").digest();
+  const actual = createHash("sha256").update(token, "utf8").digest();
+  return timingSafeEqual(actual, expected);
 }
 
 export function isOtterIdEnabled(): boolean {
@@ -354,11 +407,13 @@ export async function verifyOtterIdToken(
   }
 }
 
-export async function fetchOtterIdMember(
+export async function fetchOtterIdMemberStatus(
   sub: string
-): Promise<OtterIdMemberInfo> {
+): Promise<OtterIdMemberStatus> {
   const config = getOtterIdConfig();
-  if (!config || !sub) return { active: false };
+  if (!config || !sub || sub === "." || sub === ".." || sub.includes("/")) {
+    return { status: "inactive" };
+  }
 
   try {
     const response = await fetch(
@@ -373,28 +428,109 @@ export async function fetchOtterIdMember(
         cache: "no-store",
       }
     );
-    if (!response.ok) return { active: false };
+    if (!response.ok) {
+      return { status: "unreachable" };
+    }
     const body = (await response.json()) as {
       active?: unknown;
       owner?: unknown;
       email?: unknown;
       name?: unknown;
     };
-    if (body.active !== true) return { active: false };
+    if (body.active !== true) {
+      return { status: "inactive" };
+    }
     return {
-      active: true,
-      owner: body.owner === true,
-      email:
-        typeof body.email === "string" && body.email.includes("@")
-          ? body.email.trim().toLowerCase()
-          : undefined,
-      name:
-        typeof body.name === "string" && body.name.trim().length > 0
-          ? body.name.trim()
-          : undefined,
+      status: "active",
+      member: {
+        active: true,
+        owner: body.owner === true,
+        email:
+          typeof body.email === "string" && body.email.includes("@")
+            ? body.email.trim().toLowerCase()
+            : undefined,
+        name:
+          typeof body.name === "string" && body.name.trim().length > 0
+            ? body.name.trim()
+            : undefined,
+      },
     };
   } catch {
-    return { active: false };
+    return { status: "unreachable" };
+  }
+}
+
+export async function fetchOtterIdMember(
+  sub: string
+): Promise<OtterIdMemberInfo> {
+  const result = await fetchOtterIdMemberStatus(sub);
+  return result.status === "active" ? result.member : { active: false };
+}
+
+export async function exchangeNativeOtterIdCode(input: {
+  code: string;
+  codeVerifier: string;
+}): Promise<NativeCodeExchangeResult> {
+  const config = getOtterIdConfig();
+  if (!config) {
+    return { ok: false, status: 503, reason: "otter_id_not_configured" };
+  }
+
+  let body: { id_token?: unknown };
+  try {
+    const response = await fetch(`${config.internalUrl}/api/auth/oauth2/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: config.nativeClientId,
+        redirect_uri: config.nativeRedirectUri,
+        code: input.code,
+        code_verifier: input.codeVerifier,
+      }),
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      return { ok: false, status: 403, reason: "token_exchange_failed" };
+    }
+    if (!response.ok) {
+      return { ok: false, status: 503, reason: "otter_id_unreachable" };
+    }
+    body = (await response.json()) as { id_token?: unknown };
+  } catch {
+    return { ok: false, status: 503, reason: "otter_id_unreachable" };
+  }
+
+  if (typeof body.id_token !== "string" || body.id_token.length === 0) {
+    return { ok: false, status: 403, reason: "missing_id_token" };
+  }
+
+  try {
+    const { payload, protectedHeader } = await jwtVerify(
+      body.id_token,
+      getJwks(config.internalUrl),
+      {
+        issuer: config.issuer,
+        audience: config.nativeClientId,
+        algorithms: ["EdDSA"],
+      }
+    );
+    if (protectedHeader.alg !== "EdDSA") {
+      return { ok: false, status: 403, reason: "id_token_invalid" };
+    }
+    if (typeof payload.sub !== "string" || payload.sub.length === 0) {
+      return { ok: false, status: 403, reason: "id_token_invalid" };
+    }
+    const name =
+      typeof payload.name === "string" && payload.name.trim().length > 0
+        ? payload.name.trim().slice(0, 80)
+        : undefined;
+    return { ok: true, sub: payload.sub, name };
+  } catch {
+    return { ok: false, status: 403, reason: "id_token_invalid" };
   }
 }
 

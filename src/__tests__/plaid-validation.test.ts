@@ -44,6 +44,7 @@ vi.mock("@/lib/crypto", () => ({
 vi.mock("@/lib/auth/get-user-id", () => ({
   getUserId: mockGetUserId,
   isAuthError: () => false,
+  authErrorStatus: () => 401,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -97,9 +98,22 @@ beforeEach(() => {
   });
   mockAccountsGet.mockResolvedValue({ data: { accounts: [] } });
   mockLinkTokenCreate.mockResolvedValue({ data: { link_token: "lt" } });
-  // exchange insert returning a plaid item
+  // idempotency select returns no existing item by default
+  mockSelect.mockReturnValue({
+    from: vi.fn(() => ({
+      where: vi.fn(() => ({
+        limit: vi.fn(() => []),
+      })),
+    })),
+  });
+  // exchange insert returning a plaid item (supports optional onConflictDoNothing)
   mockInsert.mockReturnValue({
-    values: vi.fn(() => ({ returning: vi.fn(() => [{ id: 1 }]) })),
+    values: vi.fn(() => ({
+      onConflictDoNothing: vi.fn(() => ({
+        returning: vi.fn(() => [{ id: 1 }]),
+      })),
+      returning: vi.fn(() => [{ id: 1 }]),
+    })),
   });
   // exchange updates the item's transactions cursor after the initial sync
   mockUpdate.mockReturnValue({

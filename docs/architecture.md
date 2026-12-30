@@ -1,5 +1,7 @@
 # OtterMint Technical Architecture
 
+> **Status (December 2026 — Archetype 2 Native iOS):** OtterMint now runs as a native Swift 6 / SwiftUI iPhone client (`App/`) backed by the Next.js home service API with PostgreSQL forced RLS (`device_sessions` added in journaled migration `0019_mixed_carmella_unuscione.sql`), Otter ID Archetype 2 (`ottermint-ios` PKCE + `ottermint-service`), revocation webhooks (`/api/auth/revoked` and `/auth/revoked`), Plaid Hosted Link, and preserved `/api/mcp` `at+jwt` delegation. The web/PWA dashboard is deprecated; see [`../README.md`](../README.md) and [`user-flows.md`](user-flows.md). Historical architecture notes follow below.
+
 ## Overview
 
 OtterMint is a personal finance dashboard built on Next.js 15/16 with API routes, Drizzle ORM over Supabase PostgreSQL, and Plaid for financial data. This document covers the current architecture, known bugs, and a proposed architecture for multi-user support with profiles, groups, and sharing.

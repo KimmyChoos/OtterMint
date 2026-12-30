@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { logServerError } from "@/lib/logging";
 import { users } from "@/lib/db/schema";
-import { getUserId, isAuthError } from "@/lib/auth/get-user-id";
+import { authErrorStatus, getUserId, isAuthError } from "@/lib/auth/get-user-id";
 import { eq } from "drizzle-orm";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { isOtterIdEnabled } from "@/lib/auth/otter-id";
@@ -44,7 +44,10 @@ export async function GET() {
     });
   } catch (error) {
     if (isAuthError(error)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return NextResponse.json(
+        { error: error.message },
+        { status: authErrorStatus(error) }
+      );
     }
     logServerError("Failed to fetch user", error);
     return NextResponse.json(
@@ -167,7 +170,10 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ user: updated });
   } catch (error) {
     if (isAuthError(error)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return NextResponse.json(
+        { error: error.message },
+        { status: authErrorStatus(error) }
+      );
     }
     logServerError("Failed to update user", error);
     return NextResponse.json(

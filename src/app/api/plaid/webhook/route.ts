@@ -26,6 +26,7 @@ export async function POST(request: Request): Promise<Response> {
     webhook_type?: string;
     webhook_code?: string;
     item_id?: string;
+    status?: string;
     error?: { error_code?: string; error_message?: string };
   };
   try {
@@ -35,6 +36,15 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
+    // Acknowledge Hosted Link session completion cleanly; the iOS client
+    // finalizes token exchange synchronously via /api/plaid/hosted-link/complete.
+    if (
+      payload.webhook_type === "LINK" &&
+      payload.webhook_code === "SESSION_FINISHED"
+    ) {
+      return NextResponse.json({ received: true }, { status: 200 });
+    }
+
     const itemId = payload.item_id;
     if (!itemId) return NextResponse.json({ received: true }, { status: 200 });
 

@@ -1,84 +1,79 @@
 # OtterMint
 
-OtterMint is a personal-finance dashboard. A person registers, logs in, links
-bank and brokerage accounts through [Plaid](https://plaid.com), and views
-balances, transactions, investment holdings, and a net-worth trend aggregated
-into a unified household view. Households can share a read-only view with each
-other through groups and scoped share links.
+OtterMint is a native iPhone personal-finance app backed by a private Next.js
+home service (Otter ID **Archetype 2**). Household members sign in once with
+Google via Otter ID (`ottermint://auth`, `.shared` `ASWebAuthenticationSession`),
+unlock with native Face ID (`LocalAuthentication`), link banks via Plaid Hosted
+Link, and track net worth, accounts, transactions, investments, cashflow trends,
+recurring charges, FIRE plans, household groups, and read-only share links.
 
-It is built with Next.js 16 (App Router), React 19, and TypeScript, backed by
-PostgreSQL (Supabase in production) accessed through Drizzle ORM.
+The interactive web/PWA dashboard has been **deprecated**. `/` serves a static
+deprecation notice pointing to the iOS app and `/privacy`. External read-only
+share links (`/shared/[token]`), invite handoff (`/invite/[token]`), privacy
+policy (`/privacy`), `/api/health`, `/api/plaid/webhook`, and Otter's `at+jwt`
+MCP endpoint (`/api/mcp`) remain active.
 
-## Prerequisites
+## Architecture
 
-- **Node.js** — version pinned in [`.nvmrc`](.nvmrc) (currently `24`). With nvm:
-  `nvm use`.
-- **PostgreSQL** — a database OtterMint can reach (Supabase in production; any
-  Postgres works locally).
-- **Plaid credentials** — a Plaid account with sandbox client ID and secret to
-  start (https://dashboard.plaid.com).
+- **iPhone app (`App/`):** Swift 6 (main-actor isolation), SwiftUI, iOS 26,
+  generated from [`project.yml`](project.yml) via XcodeGen. Zero third-party
+  Swift dependencies (uses `SwiftUI`, `Charts`, `AuthenticationServices`,
+  `LocalAuthentication`, `CryptoKit`, `Security`, `OSLog`).
+- **Home service (`src/app/api/`):** Next.js 16 API routes on Node 24 backed by
+  PostgreSQL (Drizzle ORM) with forced row-level security (`app_user`).
+- **Identity (`OtterID` Archetype 2):**
+  - Public native PKCE client: `ottermint-ios` (`ottermint://auth`).
+  - Confidential service client: `ottermint-service` (env override
+    `OTTERMINT_OIDC_CLIENT_ID`, backward-compatible with `ottermint-web`).
+  - Rotating per-phone 64-hex Keychain `DeviceKey` (`SHA-256` hash stored in
+    `device_sessions`), checked against live Otter ID membership on every
+    request (`401` + session purge when revoked, `503` when unreachable).
+  - Revocation webhooks: `POST /api/auth/revoked` and `POST /auth/revoked`.
+  - Strict `otter_id_sub` isolation (no automatic email merging).
+  - Full `at+jwt` delegation compatibility on `POST /api/mcp`.
+- **Plaid:** Hosted Link (`hosted_link: { is_mobile_app: true }`) launched in
+  `ASWebAuthenticationSession` and finalized via
+  `POST /api/plaid/hosted-link/complete` (`linkTokenGet`).
 
-## Setup
+## Retained vs. Deprecated Routes
 
-1. `cp .env.example .env` and fill in the values. See
-   [`.env.example`](.env.example) for the full, authoritative list and inline
-   notes. The variables you need locally are `DATABASE_URL`, `PLAID_CLIENT_ID`,
-   `PLAID_SECRET`, `PLAID_ENV` (use `sandbox`), and `ENCRYPTION_KEY` (a 32-byte
-   hex string — generate with
-   `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
-   The Upstash Redis variables are optional locally and documented in
-   `.env.example`.
-2. `npm install`
-3. `npm run db:migrate` — apply the database schema.
-4. `npm run dev` — start the dev server at http://localhost:3000.
+| Path | Status | Purpose |
+| --- | --- | --- |
+| `/api/auth/native/{config,session,me,sign-out}` | Active | Archetype 2 PKCE exchange, `DeviceKey` sessions, phone list & sign-out |
+| `/api/auth/revoked`, `/auth/revoked` | Active | Otter ID `member.revoked` webhook (`Bearer <OTTERMINT_WEBHOOK_SECRET>`) |
+| `/api/auth/otter-id/grants`, `/api/auth/me`, `/api/auth/delete-account` | Active | Connected apps toggles, profile, account deletion |
+| `/api/accounts*`, `/api/manual-accounts`, `/api/transactions*`, `/api/net-worth`, `/api/analytics/*`, `/api/fire`, `/api/categories`, `/api/category-memories*`, `/api/groups*`, `/api/share-links`, `/api/agent-tokens*` | Active | Core finance APIs (`Authorization: Bearer <64-hex DeviceKey>`) |
+| `/api/plaid/{create-link-token,create-update-link-token,hosted-link/complete,exchange-token,webhook}` | Active | Plaid Hosted Link, update-mode re-auth, webhooks |
+| `/api/health`, `/api/mcp`, `/api/shared/[token]`, `/api/invite/[token]` | Active | Liveness, Otter MCP (`at+jwt`), public share & invite APIs |
+| `/`, `/privacy`, `/shared/[token]`, `/invite/[token]` | Active (minimal web) | Deprecation notice, privacy policy, read-only share links, invite deep-link handoff |
+| `/login`, `/register`, `/auth/mfa-verify`, `/oauth`, `/settings/*`, `/design-system` | Deprecated (`307 -> /?deprecated=1`) | Retired web/PWA screens |
+| `/api/auth/{login,register,logout,mfa/*,otter-id/start,otter-id/callback,otter-id/link,otter-id/passkeys*}` | Deprecated (`410 Gone`) | Retired cookie/password/WebAuthn web auth APIs |
 
-## Commands
+## Commands (Node 24)
 
-- `npm run dev` — start the development server.
-- `npm test` — run the Vitest test suite (`vitest run`).
+- `npm run dev` — start the backend service locally at `http://localhost:3000`.
+- `npm test` — run Vitest suite (`vitest run`).
 - `npx tsc --noEmit` — type-check.
-- `npm run build` — production build.
-- `npm run db:generate` — generate a migration from schema changes.
-- `npm run db:migrate` — apply pending migrations.
-- `npm run db:push` — **unsafe; avoid.** `db:push` diffs the Drizzle schema
-  against the database and force-syncs it, but it does not understand
-  hand-written SQL such as row-level-security policies, grants, or check
-  constraints and can silently **drop** them. Use generated migrations
-  (`db:generate` + `db:migrate`) instead. See
-  [docs/exec_plans/data-integrity-and-migrations.md](docs/exec_plans/data-integrity-and-migrations.md)
-  and
-  [docs/exec_plans/tenant-isolation-rls.md](docs/exec_plans/tenant-isolation-rls.md).
+- `npm run lint` — ESLint.
+- `npm run build` — Next.js production build.
+- `npm run db:generate` — generate a Drizzle migration.
+- `npm run db:migrate` — apply pending journaled migrations.
+- **NEVER run `npm run db:push`:** it drops hand-written RLS policies, `app_user`
+  grants, and `SECURITY DEFINER` functions.
 
-## Environment variables
+## iOS Build & Verification (macOS / Xcode 26)
 
-`.env.example` is the source of truth. Copy it to `.env` and fill it in; `.env`
-is git-ignored. Real Plaid, database, and Redis values are provided at
-deploy time.
-
-## Health check
-
-OtterMint exposes an unauthenticated liveness probe that also confirms the
-database is reachable:
-
-```bash
-curl -i http://localhost:3000/api/health
-# HTTP/1.1 200 OK
-# {"status":"ok","db":"ok"}
+```sh
+xcodegen generate
+xcodebuild test \
+  -project OtterMint.xcodeproj -scheme OtterMint \
+  -destination "platform=iOS Simulator,id=$SIM" \
+  -parallel-testing-enabled NO
 ```
 
-It returns `503` with `{"status":"degraded","db":"error"}` if the database
-probe (`select 1`) fails.
-
-## Deployment
-
-Production runs on the OtterHolt NAS. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-for the runbook (deploy with `scripts/deploy.sh`). The authoritative host stack
-description and operating rules live in `OtterHolt.md` in the Obsidian "life"
-vault under `interests/`, not in this repo.
-
-## Architecture & specs
-
-- Feature spec: [SPEC.md](SPEC.md)
-- Architecture: [docs/architecture.md](docs/architecture.md)
-- Security policy: [SECURITY.md](SECURITY.md),
-  [docs/information-security-policy.md](docs/information-security-policy.md)
+See:
+- [`docs/user-flows.md`](docs/user-flows.md)
+- [`docs/journey-matrix.md`](docs/journey-matrix.md)
+- [`docs/testing.md`](docs/testing.md)
+- [`docs/plans/native-ios-port.md`](docs/plans/native-ios-port.md)
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
