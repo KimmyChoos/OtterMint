@@ -4,12 +4,12 @@
 //
 // Unlike every other test in this repo (which mocks `@/lib/db`), this suite
 // connects to a REAL local Postgres so that actual Row-Level Security policies
-// run. It is gated behind RLS_TEST_DATABASE_URL: when that env var is unset the
-// whole suite is SKIPPED, so the default `npm test` (no database) stays green.
+// run. By default, `npm test` automatically starts a disposable embedded
+// PostgreSQL 17 cluster and applies all Drizzle migrations (0000-0019) via
+// `src/__tests__/setup/rls-postgres-setup.ts` — no Docker required.
 //
-// To run it: apply migrations 0000-0012, then set app_user's password out-of-band
-// (the role is created without one), e.g.:
-//   docker exec ottermint-test-db psql -U postgres -d ottermint -c "ALTER ROLE app_user PASSWORD '<pw>'"
+// You can still override it with an external migrated database by setting both
+// env vars before running `npm test`:
 //   RLS_TEST_DATABASE_URL=postgresql://app_user:<pw>@localhost:5433/ottermint \
 //   RLS_TEST_SUPERUSER_URL=postgresql://postgres:postgres@localhost:5433/ottermint \
 //   npm test -- rls-isolation

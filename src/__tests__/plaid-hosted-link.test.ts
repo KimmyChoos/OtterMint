@@ -74,27 +74,51 @@ beforeEach(() => {
 });
 
 describe("Plaid Hosted Link routes", () => {
-  it("creates hosted link token with is_mobile_app and ottermint:// completion redirect", async () => {
-    const res = await createLinkTokenPost(
-      new NextRequest("http://localhost:3000/api/plaid/create-link-token", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode: "hosted" }),
-      })
-    );
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      link_token: "link-sandbox-abc",
-      hosted_link_url: "https://hosted.plaid.example/link/abc",
-    });
-    expect(mockLinkTokenCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        hosted_link: {
-          completion_redirect_uri: "ottermint://plaid-complete",
-          is_mobile_app: true,
-        },
-      })
-    );
+  it("creates hosted link token with is_mobile_app and ignores stale PLAID_REDIRECT_URI", async () => {
+    process.env.PLAID_REDIRECT_URI = "https://stale.example/oauth";
+    try {
+      const res = await createLinkTokenPost(
+        new NextRequest("http://localhost:3000/api/plaid/create-link-token", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ mode: "hosted" }),
+        })
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        link_token: "link-sandbox-abc",
+        hosted_link_url: "https://hosted.plaid.example/link/abc",
+      });
+      const callArg = mockLinkTokenCreate.mock.calls[0][0];
+      expect(callArg.hosted_link).toEqual({
+        completion_redirect_uri: "ottermint://plaid-complete",
+        is_mobile_app: true,
+      });
+      expect(callArg.redirect_uri).toBeUndefined();
+    } finally {
+      delete process.env.PLAID_REDIRECT_URI;
+    }
+  });
+
+  it("forwards PLAID_HOSTED_REDIRECT_URI when explicitly set in hosted mode", async () => {
+    process.env.PLAID_REDIRECT_URI = "https://stale.example/oauth";
+    process.env.PLAID_HOSTED_REDIRECT_URI = "https://hosted-return.example/plaid";
+    try {
+      const res = await createLinkTokenPost(
+        new NextRequest("http://localhost:3000/api/plaid/create-link-token", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ mode: "hosted" }),
+        })
+      );
+      expect(res.status).toBe(200);
+      expect(mockLinkTokenCreate.mock.calls[0][0].redirect_uri).toBe(
+        "https://hosted-return.example/plaid"
+      );
+    } finally {
+      delete process.env.PLAID_REDIRECT_URI;
+      delete process.env.PLAID_HOSTED_REDIRECT_URI;
+    }
   });
 
   it("rejects non-ottermint completionRedirectUri in hosted mode", async () => {

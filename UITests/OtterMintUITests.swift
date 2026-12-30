@@ -243,4 +243,72 @@ final class OtterMintUITests: XCTestCase {
         XCTAssertTrue(lockedApp.buttons["unlock-with-faceid"].waitForExistence(timeout: 8))
         attach(lockedApp, name: "\(mode)-09-locked")
     }
+
+    func testJ08_LiveStackSmoke() throws {
+        guard let liveURL = ProcessInfo.processInfo.environment["LIVE_E2E_URL"], !liveURL.isEmpty else {
+            throw XCTSkip("Set TEST_RUNNER_LIVE_E2E_URL to run live local stack smoke test")
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTesting",
+            "-EphemeralAuth",
+            "-FreshSession",
+            "-ResetFaceID",
+            "-SimulateFaceID",
+            "-AppleLocale", "en_US",
+            "-address", liveURL,
+        ]
+        app.launch()
+
+        let signInButton = app.buttons["continue-with-google"]
+        XCTAssertTrue(signInButton.waitForExistence(timeout: 8))
+        signInButton.tap()
+
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let cont = springboard.alerts.buttons["Continue"]
+        if cont.waitForExistence(timeout: 4) {
+            cont.tap()
+        }
+
+        // Live OtterID + FakeGoogle auto-redirect through ottermint://auth -> real Next.js -> real PG 17.
+        let hero = app.staticTexts["net-worth-hero-value"]
+        XCTAssertTrue(hero.waitForExistence(timeout: 15), "Expected live net worth hero after real OtterID SSO")
+        XCTAssertEqual(hero.label, "$348,080")
+        attach(app, name: "live-e2e-01-overview")
+
+        // Create a real manual account persisted in PostgreSQL 17.
+        app.tabBars.buttons["Accounts"].tap()
+        let addBtn = app.buttons["add-manual-account-button"]
+        XCTAssertTrue(addBtn.waitForExistence(timeout: 6))
+        addBtn.tap()
+        let nameField = app.textFields["manual-account-name"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: 4))
+        nameField.tap()
+        nameField.typeText("Live E2E Reserve")
+        let balField = app.textFields["manual-account-balance"]
+        balField.tap()
+        balField.typeText("2500")
+        app.buttons["manual-account-save-button"].tap()
+        XCTAssertTrue(app.staticTexts["Live E2E Reserve"].waitForExistence(timeout: 8))
+
+        // Verify live OtterID profile and Otter MCP grant toggle, then sign out.
+        app.buttons["open-account-sheet"].tap()
+        let nameRow = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Alex Mercer")).firstMatch
+        XCTAssertTrue(nameRow.waitForExistence(timeout: 8))
+        let emailRow = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "alex@example.test")).firstMatch
+        XCTAssertTrue(emailRow.exists)
+        XCTAssertTrue(app.switches["toggle-grant-otter-server"].waitForExistence(timeout: 6))
+        attach(app, name: "live-e2e-02-account-sheet")
+
+        let signOutBtn = app.buttons["sign-out-this-phone"]
+        XCTAssertTrue(signOutBtn.waitForExistence(timeout: 6))
+        signOutBtn.tap()
+        let confirm = app.buttons.matching(
+            NSPredicate(format: "label == 'Sign out' AND identifier != 'sign-out-this-phone'")
+        ).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        confirm.tap()
+        XCTAssertTrue(app.buttons["continue-with-google"].waitForExistence(timeout: 8))
+    }
 }

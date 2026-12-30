@@ -53,11 +53,15 @@ export async function POST(request?: NextRequest) {
         completion_redirect_uri: completionRedirectUri,
         is_mobile_app: true,
       };
+      // Hosted Link must not inherit a stale web PWA PLAID_REDIRECT_URI (/oauth).
+      if (process.env.PLAID_HOSTED_REDIRECT_URI) {
+        req.redirect_uri = process.env.PLAID_HOSTED_REDIRECT_URI;
+      }
+    } else if (process.env.PLAID_REDIRECT_URI) {
+      // Only send when configured: an empty redirect_uri breaks sandbox linking.
+      req.redirect_uri = process.env.PLAID_REDIRECT_URI;
     }
 
-    // Only send these when configured: an empty redirect_uri breaks sandbox linking.
-    if (process.env.PLAID_REDIRECT_URI)
-      req.redirect_uri = process.env.PLAID_REDIRECT_URI;
     if (process.env.PLAID_WEBHOOK_URL)
       req.webhook = process.env.PLAID_WEBHOOK_URL;
 

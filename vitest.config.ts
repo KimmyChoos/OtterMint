@@ -6,6 +6,8 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: [],
+    globalSetup: ["./src/__tests__/setup/rls-postgres-setup.ts"],
+    hookTimeout: 30_000,
   },
   resolve: {
     alias: {
